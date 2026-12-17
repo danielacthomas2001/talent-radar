@@ -1,0 +1,16 @@
+# Company watchlist: which job boards `jobscout ingest` reads.
+# Fields: name, ats_type (greenhouse | lever | ashby), ats_slug, careers_url, notes (optional).
+# The two entries below are examples; the real watchlist is built in S2.8.
+
+companies:
+  - name: Anthropic
+    ats_type: greenhouse
+    ats_slug: anthropic
+    careers_url: https://www.anthropic.com/careers
+    notes: Example entry.
+
+  - name: Palantir
+    ats_type: lever
+    ats_slug: palantir
+    careers_url: https://www.palantir.com/careers/
+    notes: Example entry.
