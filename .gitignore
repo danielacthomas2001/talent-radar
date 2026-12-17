@@ -1,0 +1,26 @@
+# Secrets
+.env
+
+# Generated files
+output/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Dev HTTP response cache
+.cache/
+
+# Personal data (PROJECT_PLAN.md Hard rule 8)
+profile/experience_bank.yaml
+profile/base_resume.yaml
+evals/labels.csv
+
+# OS / editor
+.DS_Store

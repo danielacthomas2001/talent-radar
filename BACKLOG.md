@@ -1,0 +1,776 @@
+# JobScout: Backlog (Epics & Stories)
+
+Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonnet) can finish it reliably in one session: it touches a few files, has clear inputs and outputs, and comes with its own tests.
+
+---
+
+## How to use this backlog
+
+**One story per session.** Start a fresh agent session for each story and paste:
+
+```
+Read AGENTS.md, PROJECT_PLAN.md (especially "Hard rules") and BACKLOG.md.
+Implement story <ID> only. Do not start other stories.
+Follow its scope, stay within "Out of scope", and make every acceptance criterion pass.
+Do not weaken or delete existing tests. If anything in the spec is ambiguous, stop and ask.
+When done: run `make lint` and `make test`, then summarize what changed, any assumptions, and how to verify it manually.
+```
+
+`AGENTS.md` holds the rules every session follows. Cursor and Claude Code load it automatically, but the prompt names it anyway so it's never missed.
+
+**Then you:** review the changes, run the manual check, tick the acceptance criteria, and commit with the story ID (e.g. `S2.2: Greenhouse adapter`).
+
+### Sizing (points)
+| Points | Meaning |
+|---|---|
+| 1 | Small, one or two files, under an hour of agent work |
+| 2 | A focused feature with tests |
+| 3 | The largest size a model should take in one go. Anything bigger is split. |
+
+### Owners
+- **Agent**: written by the coding model.
+- **Daniel**: needs you (decisions, accounts, labeling, your real experience). The agent can't do these for you.
+
+### Definition of Done (applies to every story)
+- [ ] All acceptance criteria pass
+- [ ] `ruff check` and `ruff format --check` pass
+- [ ] `pytest` passes, including `db` tests against the local Docker database; new logic has unit tests; **no real LLM or network calls in unit tests**
+- [ ] No existing test was weakened, skipped or deleted to make new code pass
+- [ ] Only approved dependencies (PROJECT_PLAN.md Hard rule 7), unless I agreed to a new one
+- [ ] No secrets in code; any new setting is added to `.env.example`
+- [ ] Hard rules respected (no auto-submit/send, no LinkedIn scraping, no invented facts)
+- [ ] README or docs updated if a command or setup step changed
+
+---
+
+## Overview
+
+| Epic | Name | Phase | Points |
+|---|---|---|---|
+| E0 | Foundation & tooling | v1 | 8 |
+| E1 | Data model | v1 | 6 |
+| E2 | Job ingestion (ATS boards) | v1 | 16 |
+| E3 | LLM foundation | v1 | 8 |
+| E4 | Hacker News "Who's Hiring" | v1 | 5 |
+| E5 | Profile, filters & fit scoring | v1 | 9 |
+| E6 | Digest, shortlisting & scheduling | v1 | 8 |
+| E7 | Fit evaluation | v1 | 5 |
+| E8 | Tailored resume & fabrication verifier | v1 | 16 |
+| E9 | Approval queue | v1 | 8 |
+| E10 | Ship v1: stats, docs, portfolio | v1 | 5 |
+| E11 | Embedding-based duplicate detection | v2 | 6 |
+| E12 | Gmail (read-only) & follow-up tracking | v2 | 10 |
+| E13 | Outreach drafts | v2 | 5 |
+| E14 | Web UI for the approval queue | v2 | 8 |
+| E15 | MCP server | v3 (optional) | 4 |
+
+Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → E9 → E10. HN (E4) can wait until scoring works, since its postings are messier.
+
+---
+
+# Phase v1
+
+## E0: Foundation & tooling
+**Goal:** A clean, runnable project skeleton so every later story has a consistent place to put code, tests and config.
+
+### S0.1: Repo scaffold & tooling · 2 pts · Agent
+**What this is:** The empty project structure plus the tools that keep code tidy (formatter, linter, test runner).
+**Scope**
+- Create the folder layout from PROJECT_PLAN.md §11 (empty `__init__.py` files where needed).
+- `pyproject.toml` (Python 3.12, `uv`), dev dependencies: pytest, ruff.
+- `.gitignore`: `.env`, `output/`, `__pycache__`, `.venv`, the dev HTTP cache directory, and the personal-data files from Hard rule 8 (`profile/experience_bank.yaml`, `profile/base_resume.yaml`, `evals/labels.csv`).
+- `.env.example`, stub `README.md`. `AGENTS.md` already exists; keep it.
+- `Makefile` (or `justfile`) with `install`, `lint`, `format`, `test`.
+- Register pytest markers `db` and `live`; `live` tests are skipped unless `--run-live` is passed.
+**Acceptance criteria**
+- [ ] `make install && make lint && make test` succeed on a fresh clone
+- [ ] Includes one passing placeholder test
+- [ ] Folder structure matches the plan (all Python under `src/jobscout/`)
+- [ ] `git check-ignore profile/experience_bank.yaml` confirms the real profile is ignored
+**Out of scope:** Database, CLI commands, any business logic.
+
+### S0.2: Settings & config loading · 2 pts · Agent · depends on S0.1
+**What this is:** One place where the app reads its settings (API keys, database URL, notification settings) and the company watchlist.
+**Scope**
+- `src/jobscout/config.py` using `pydantic-settings`, reading `.env`. (Not `config/settings.py`: Python outside the package can't be imported cleanly once installed.)
+- Fields:
+  - `DATABASE_URL`, `TEST_DATABASE_URL`
+  - `PROJECT_ROOT` (default: the directory containing `pyproject.toml`), plus derived paths for `config/`, `profile/`, `prompts/`, `output/`, `evals/`
+  - `PROFILE_PATH` (default `profile/experience_bank.yaml`)
+  - `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL_DEFAULT`, and per-stage overrides `LLM_MODEL_EXTRACT`, `LLM_MODEL_ASSESS`, `LLM_MODEL_TAILOR`, `LLM_MODEL_VERIFY` (each falls back to the default); optional `LLM_VERIFY_PROVIDER` / `LLM_VERIFY_API_KEY`
+  - `EMBEDDING_MODEL`, `MAX_DAILY_COST_USD`, `BACKFILL_DAYS` (default 14)
+  - `DIGEST_CHANNEL` (email|webhook), `DIGEST_TO`, `SMTP_*`, `WEBHOOK_URL`, `DIGEST_TOP_N`
+- `config/companies.yaml` loader with a Pydantic schema: `name`, `ats_type` (greenhouse|lever|ashby), `ats_slug`, `careers_url`, `notes` (optional).
+- Include 2 example companies in the YAML.
+**Acceptance criteria**
+- [ ] Missing required settings raise a clear error naming the missing variable
+- [ ] Data paths resolve correctly when commands run from a subdirectory
+- [ ] A stage model that isn't set falls back to `LLM_MODEL_DEFAULT` (tested)
+- [ ] Invalid `ats_type` in YAML raises a validation error with the company name
+- [ ] Tests cover valid and invalid config
+**Out of scope:** Using these settings anywhere yet.
+
+### S0.3: Database in Docker + SQLAlchemy + Alembic · 2 pts · Agent · depends on S0.2
+**What this is:** A local PostgreSQL database (with the pgvector extension for embeddings later) and the plumbing to talk to it and change its structure safely over time.
+**Scope**
+- `docker-compose.yml` with a `pgvector/pgvector` Postgres image, a named volume, and a healthcheck.
+- `db/session.py`: engine and session factory (SQLAlchemy 2.x style).
+- Alembic initialized, with the first migration enabling `CREATE EXTENSION IF NOT EXISTS vector`.
+- A separate test database (`TEST_DATABASE_URL`), migrated once per test session.
+- A `db_session` pytest fixture that wraps each test in a transaction and rolls it back, so tests never see each other's data.
+- `make db-up`, `make db-migrate`.
+**Acceptance criteria**
+- [ ] `make db-up && make db-migrate` works from scratch
+- [ ] A test (marked `@pytest.mark.db`) connects and confirms the `vector` extension exists
+- [ ] Two tests that insert the same row both pass (proves rollback isolation)
+- [ ] README documents the setup steps
+**Out of scope:** Application tables (E1).
+
+### S0.4: CLI skeleton & logging · 1 pt · Agent · depends on S0.2
+**What this is:** The `jobscout` command you'll run in the terminal, with placeholder subcommands, plus consistent structured logs.
+**Scope**
+- `cli.py` with Typer: stub commands `ingest`, `score`, `digest`, `run`, `shortlist`, `tailor`, `review`, `mark-applied`, `label`, `eval`, `stats` (each prints "not implemented").
+- Structured JSON logging setup (stdlib logging or `structlog`) with a `--verbose` flag.
+- Console entry point `jobscout` in `pyproject.toml`.
+**Acceptance criteria**
+- [ ] `jobscout --help` lists all commands
+- [ ] Log lines are JSON with timestamp, level, message, and a `stage` field when provided
+**Out of scope:** Real command logic.
+
+### S0.5: CI pipeline · 1 pt · Agent · depends on S0.3
+**What this is:** GitHub runs lint and tests automatically on every push, which also signals quality to anyone viewing the repo.
+**Scope:** GitHub Actions workflow: a `pgvector/pgvector` Postgres service container, install with uv, `ruff check`, `ruff format --check`, run migrations, `pytest -m "not live"`.
+**Acceptance criteria**
+- [ ] Workflow passes on main
+- [ ] DB tests run in CI; live tests are skipped
+**Out of scope:** Deployments.
+
+---
+
+## E1: Data model
+**Goal:** Database tables for everything the system tracks, with safe rules for how a job moves through its statuses.
+
+### S1.1: Companies & jobs tables · 2 pts · Agent · depends on S0.3
+**What this is:** Tables to store the companies you watch and the jobs found.
+**Scope**
+- SQLAlchemy models + Alembic migration for `companies` and `jobs` (fields from PROJECT_PLAN.md §6, including `last_seen_at`, `is_active`, `dedupe_key`, `description_hash`, `status_reason`). **No `embedding` column yet**; it's added in S11.1.
+- Unique constraint on (`source`, `source_job_id`); index on `dedupe_key`, `status`, `first_seen_at`.
+- `status` as an enum with exactly the statuses in the PROJECT_PLAN.md §4 transition table (including `errored` and `duplicate`).
+**Acceptance criteria**
+- [ ] Migration applies and rolls back cleanly
+- [ ] DB test inserts a company and a job and reads them back
+- [ ] Inserting a duplicate (`source`, `source_job_id`) fails
+**Out of scope:** Other tables.
+
+### S1.2: Remaining tables · 2 pts · Agent · depends on S1.1
+**What this is:** Tables for scores, drafts, applications, run history, LLM call logs and your labels.
+**Scope**
+- Models + migration: `assessments`, `drafts`, `applications`, `runs`, `labels`, `llm_calls`, with the fields in PROJECT_PLAN.md §6 (e.g. `drafts.overrides`, `labels.split`, `llm_calls.cached_tokens`).
+- JSON columns use `JSONB`.
+**Acceptance criteria**
+- [ ] Migration applies and rolls back cleanly
+- [ ] Foreign keys and cascade behavior documented in model docstrings
+- [ ] DB test creates one row in each table
+**Out of scope:** Business logic.
+
+### S1.3: Job repository & status rules · 2 pts · Agent · depends on S1.2
+**What this is:** Helper functions for saving and updating jobs, including rules that stop a job from jumping to a status that makes no sense (e.g. straight from `new` to `applied`).
+**Scope**
+- `db/repository.py`: `upsert_job()`, `get_jobs_by_status()`, `transition_status(job, new_status, reason=None)` that enforces allowed transitions and raises `InvalidTransition` otherwise. `reason` is stored in `status_reason`.
+- Allowed transitions defined in one dict that copies the PROJECT_PLAN.md §4 table exactly (don't add or remove any).
+**Acceptance criteria**
+- [ ] Unit tests cover every allowed transition and several disallowed ones (e.g. `new → applied`, `closed → scored`, anything out of `duplicate`)
+- [ ] `upsert_job` updates the existing row for the same (`source`, `source_job_id`) instead of duplicating
+**Out of scope:** Fuzzy duplicate detection (E11).
+
+---
+
+## E2: Job ingestion (ATS boards)
+**Goal:** Reliably pull real job postings from companies' public job boards into the database.
+
+### S2.1: Source adapter interface & HTTP client · 2 pts · Agent · depends on S1.3
+**What this is:** A shared template every job source follows, plus a careful HTTP client that retries, caches, and doesn't hammer anyone's servers.
+**Scope**
+- `sources/base.py`: `RawJob` and `JobPosting` Pydantic models; `SourceAdapter` protocol (`name`, `fetch()`, `normalize()`).
+- `sources/http.py`: `httpx` client with timeout, retry with backoff on 429/5xx, a polite User-Agent, a minimum delay between requests to the same host, and an optional on-disk cache for development.
+- Helpers: HTML-to-text cleaning for descriptions, location normalization (e.g. detecting "Remote", "New York").
+**Acceptance criteria**
+- [ ] Retry and backoff tested with a mocked transport
+- [ ] HTML cleaning tested on a messy sample
+**Out of scope:** Any specific source.
+
+### S2.2: Greenhouse adapter · 2 pts · Agent · depends on S2.1
+**What this is:** Reads jobs from companies that use Greenhouse (a very common applicant tracking system for startups).
+**Scope**
+- Implement against the public job board API (verify the endpoint and fields first; record them in a docstring).
+- Save one real response as a fixture in `tests/fixtures/greenhouse/`.
+- Map to `JobPosting`: title, URL, location, description, posted/updated date, salary if present.
+**Acceptance criteria**
+- [ ] Fixture-based test normalizes every job without errors
+- [ ] A missing optional field (e.g. salary) doesn't crash
+- [ ] One `@pytest.mark.live` test hits a real board (skipped by default)
+**Out of scope:** Lever and Ashby.
+
+### S2.3: Lever adapter · 2 pts · Agent · depends on S2.1
+**What this is:** Same as S2.2, for companies on Lever.
+**Scope / Acceptance criteria:** Same as S2.2, using Lever's public postings API and a fixture.
+**Out of scope:** Other sources.
+
+### S2.4: Ashby adapter · 2 pts · Agent · depends on S2.1
+**What this is:** Same as S2.2, for companies on Ashby (popular with newer startups).
+**Scope / Acceptance criteria:** Same as S2.2, using Ashby's public job board API (include compensation if available) and a fixture.
+**Out of scope:** Other sources.
+
+### S2.5: Ingest command · 3 pts · Agent · depends on S2.2–S2.4
+**What this is:** The `jobscout ingest` command that goes through your watchlist, collects jobs from each board, removes exact duplicates and saves new ones.
+**Scope**
+- For each company in `companies.yaml`, pick the matching adapter, fetch, normalize, and compute `dedupe_key` (normalized company + title + location) and `description_hash`.
+- Upsert jobs following PROJECT_PLAN.md §8 [1]–[2]: new ones get status `new`; `first_seen_at` only on first insert; `last_seen_at` on every sighting; a changed `description_hash` updates the description without changing status.
+- A new job whose `dedupe_key` matches a job from a different source becomes `duplicate` with `canonical_job_id` set to the earliest one.
+- One `runs` row per run with counts (fetched, new, updated, duplicate, errors) and error details per company.
+- One failing company must not stop the run.
+**Acceptance criteria**
+- [ ] Running twice in a row creates no duplicates; the second run reports 0 new
+- [ ] A company whose request fails is logged in `runs.errors` and the others still ingest
+- [ ] A cross-source exact duplicate is marked `duplicate` and points to the earlier job (tested)
+- [ ] Prints a short summary table at the end
+**Out of scope:** Closed postings and backfill (S2.6), scoring, HN, emails.
+
+### S2.6: Closed postings & first-run backfill · 2 pts · Agent · depends on S2.5
+**What this is:** Notices when a posting is taken down, and stops the very first ingest of a company from flooding scoring and the digest with old jobs.
+**Scope** (PROJECT_PLAN.md §8 [1])
+- After a company's fetch **succeeds**, its active jobs that weren't in the response get `is_active = false`. A failed fetch changes nothing. A job that reappears becomes active again.
+- On a company's first ingest, jobs posted more than `BACKFILL_DAYS` ago, or with no posting date, are stored as `filtered_out` with reason `backfill`.
+- `jobscout ingest --no-backfill` disables this for one run.
+**Acceptance criteria**
+- [ ] Tests: a job removed from the fixture becomes inactive; a failed fetch leaves all jobs active; a reappearing job becomes active again
+- [ ] Tests: first ingest of a company backfills old jobs; a later ingest of the same company doesn't
+**Out of scope:** Non-ATS sources (HN and email don't publish full boards).
+
+### S2.7: ATS detector helper · 2 pts · Agent · depends on S2.1
+**What this is:** A small tool where you paste a company's careers page URL and it tells you which ATS they use and the slug to add to your watchlist.
+**Scope**
+- `jobscout detect-ats <url>`: check the URL and page links for Greenhouse/Lever/Ashby patterns; if found, confirm by calling that board's API.
+- Output a ready-to-paste YAML snippet.
+**Acceptance criteria**
+- [ ] Unit tests for URL-pattern detection using sample HTML
+- [ ] Prints "unknown / unsupported ATS" cleanly when nothing matches
+**Out of scope:** Workday and other ATSs.
+
+### S2.8: Build the starting watchlist · 1 pt · Daniel · depends on S2.7
+**What this is:** Choosing the 15–25 companies you actually want to track.
+**Scope:** Use `detect-ats` on companies you're interested in (AI startups in NYC, YC companies, the forward deployed engineering employers from your search) and add them to `companies.yaml`.
+**Acceptance criteria**
+- [ ] At least 15 companies, spread across the three ATS types
+- [ ] `jobscout ingest` pulls jobs from all of them
+
+---
+
+## E3: LLM foundation
+**Goal:** One safe, logged, swappable way to call LLMs and get structured results back.
+
+### S3.1: LLM client with structured output · 3 pts · Agent · depends on S1.2
+**What this is:** A wrapper that every AI feature uses. You give it a prompt and the shape of the answer you want (a Pydantic model), and it returns a validated result while logging cost and time.
+**Scope**
+- `llm/client.py`: `complete_structured(prompt, schema, *, stage, job_id=None, run_id=None) -> schema` and `complete_text(...)`.
+- The model comes from the per-stage setting for `stage` (S0.2). Provider chosen from settings (support at least one provider; keep the interface ready for a second).
+- Use the provider's **native structured output** (Anthropic tool use, or OpenAI JSON-schema response format) to get JSON matching the Pydantic schema. Never parse JSON out of free text.
+- If validation fails, retry once with the validation error included in the prompt; if it fails again, raise `LLMOutputError`.
+- `llm/cost.py`: price table in config; compute cost from token usage.
+- `llm/call_log.py`: a `CallLogger` protocol passed into the client, with a DB implementation (writes one `llm_calls` row per attempt) and an in-memory one for tests. This keeps client unit tests free of the database.
+**Acceptance criteria**
+- [ ] Tests with a mocked provider and the in-memory logger cover: success, one bad output then success, two bad outputs then `LLMOutputError`
+- [ ] Every attempt is logged with stage, model, tokens, cost and latency
+- [ ] One `db` test confirms the DB logger writes an `llm_calls` row
+- [ ] The API key is never logged
+**Out of scope:** Specific prompts, budget limit and caching (S3.4).
+
+### S3.2: Prompt files & versioning · 1 pt · Agent · depends on S3.1
+**What this is:** Prompts live as files with version numbers, so you can tell which prompt produced which result and compare versions in evals.
+**Scope**
+- `llm/prompts.py`: load `prompts/<name>_v<N>.md` with YAML front matter (`name`, `version`, `description`) and `{placeholders}`.
+- `load_prompt(name, version=None)` (latest by default), returns text + version.
+**Acceptance criteria**
+- [ ] Missing placeholder values raise a clear error
+- [ ] Tests for loading the latest version vs. a specific version
+**Out of scope:** Writing the real prompts.
+
+### S3.3: Fake LLM for tests · 1 pt · Agent · depends on S3.1
+**What this is:** A pretend LLM that returns pre-written answers, so tests are fast, free and predictable.
+**Scope:** `tests/fakes.py`: `FakeLLMClient` keyed by stage, returning fixture JSON; a pytest fixture to swap it in.
+**Acceptance criteria**
+- [ ] Existing and future pipeline tests can use it with one fixture
+**Out of scope:** —
+
+### S3.4: Budget limit & prompt caching · 2 pts · Agent · depends on S3.1
+**What this is:** A hard daily spending limit built into the LLM client, so no stage can overspend, plus prompt caching so the large, unchanging profile part of each prompt is cheaper.
+**Scope** (PROJECT_PLAN.md §8 "Cost control")
+- Before every call, sum today's `cost_usd` from the call log; if the estimated cost would pass `MAX_DAILY_COST_USD`, raise `BudgetExceeded` without calling the provider.
+- A per-run override (`max_cost_usd=` argument) that later commands expose as `--max-cost`.
+- `complete_structured` accepts a cacheable prefix (e.g. `system=`); for Anthropic, mark it with `cache_control`. Record cached tokens in `llm_calls.cached_tokens` and price them correctly in `cost.py`.
+**Acceptance criteria**
+- [ ] Tests: calls under the limit go through; the call that would pass it raises `BudgetExceeded` and the provider isn't called
+- [ ] Tests: cached tokens are logged and priced at the cached rate
+**Out of scope:** Batch APIs.
+
+### S3.5: Your API keys · 1 pt · Daniel · depends on S3.1
+**What this is:** Putting your LLM and embeddings API keys in `.env`, setting `MAX_DAILY_COST_USD`, and setting a spending limit on the provider's dashboard as a second safety net.
+**Acceptance criteria**
+- [ ] Keys in `.env` (not committed); a provider spending cap is set
+- [ ] One `@pytest.mark.live` smoke test passes
+
+---
+
+## E4: Hacker News "Who's Hiring"
+**Goal:** Pull postings from the monthly HN thread, where founders often post roles directly.
+
+### S4.1: Fetch the latest thread · 2 pts · Agent · depends on S2.1
+**What this is:** Finds the current month's "Who is hiring?" post and downloads every top-level comment (each one is a job post).
+**Scope**
+- Use the public HN API / Algolia search to find the latest `whoishiring` thread, then fetch its top-level comments.
+- Save raw comments; save a fixture for tests.
+**Acceptance criteria**
+- [ ] Fixture test returns N comments with id, author, text, timestamp
+- [ ] Re-running doesn't re-download comments already stored
+**Out of scope:** Parsing comments.
+
+### S4.2: Extract structured postings · 3 pts · Agent · depends on S4.1, S3.1
+**What this is:** HN posts are free text ("Acme | NYC | Senior Backend | $150k…"). An LLM turns each one into structured fields, and skips comments that aren't job posts.
+**Scope**
+- `prompts/hn_extract_v1.md` + Pydantic schema: `is_job_posting`, company, roles (list: title, location, remote, salary), apply_url/email, description summary.
+- One comment can contain several roles → one `JobPosting` per role, `source="hn"`.
+- Uses the `extract` stage model (`LLM_MODEL_EXTRACT`, set to a cheap model); cost is logged by the client.
+**Acceptance criteria**
+- [ ] Tested with FakeLLM on 5 fixture comments (including a multi-role post and a non-posting)
+- [ ] Live spot check on 10 real comments documented in the PR summary
+**Out of scope:** Scoring.
+
+---
+
+## E5: Profile, filters & fit scoring
+**Goal:** Know which jobs are worth your time, with reasons you can trust.
+
+### S5.1: Experience bank schema & loader · 2 pts · Agent · depends on S0.2
+**What this is:** The file of everything true about your background, in a strict format. It's the only source the AI can draw facts from.
+**Scope**
+- `src/jobscout/profile.py`: Pydantic schema for the experience bank (see PROJECT_PLAN.md §7): person, preferences (including `title_include`, `title_exclude`, `exclude_phrases`, `max_years_required`), experience (with facts), projects, education, skills (each with an ID).
+- Validator: every fact and skill ID is unique and follows the `section.slug` pattern; dates in a consistent format.
+- Loads from `PROFILE_PATH`; if the real file is missing, the error says to copy the example file.
+- `jobscout profile check` prints a summary and any errors.
+- `profile/experience_bank.example.yaml` (committed): fictional person, 2 experiences, a few facts, projects and skills. All tests use this file.
+**Acceptance criteria**
+- [ ] Duplicate IDs and malformed entries produce clear errors
+- [ ] `get_fact(id)`, `get_skill(id)` and `all_facts()` helpers tested
+- [ ] No test reads the real `profile/experience_bank.yaml`
+**Out of scope:** Filling in real content.
+
+### S5.2: Fill in your experience bank · 2 pts · Daniel · depends on S5.1
+**What this is:** Writing down your real experience, one fact per entry. This step has the biggest effect on output quality.
+**Scope:** Copy `experience_bank.example.yaml` to `experience_bank.yaml` (git-ignored). Transfer every resume bullet, then add extra true details you've left off for space (tools used, team size, what you owned versus helped with, the Altic response-time fix, Norma, client check-ins, tutoring). Use precise verbs: say "built" when you built it and "joined" when you joined something.
+**Acceptance criteria**
+- [ ] `jobscout profile check` passes
+- [ ] At least 30 facts; skills listed with IDs; preferences filled in (locations, minimum salary, title keywords, exclusions)
+
+### S5.3: Hard filters · 2 pts · Agent · depends on S5.1, S1.3
+**What this is:** Cheap automatic rules that drop obvious mismatches (not an engineering role, wrong location, clearance required, far too senior) before spending money on AI.
+**Scope** (PROJECT_PLAN.md §8 [3])
+- `pipeline/filters.py`: rules driven by `preferences`, in this order: title (`title_include` / `title_exclude`), location/remote, `exclude_phrases`, sponsorship-only, seniority (title words, or an explicit "N+ years" with N above `max_years_required`).
+- Rules are **conservative**: if a rule can't tell, the job passes.
+- Each rule returns pass or fail with a reason; failing jobs move to `filtered_out` with the rule name and reason in `status_reason`.
+- Rules are plain functions in a list, so they're easy to add to.
+- After filtering, group passing jobs with the same company and normalized title: one stays `new`, the others become `duplicate` of it, so a role posted in 5 locations is scored once (PROJECT_PLAN.md §8 [2]).
+- `jobscout score --refilter` moves `filtered_out` jobs (except `backfill`) back to `new` and re-runs the filters.
+**Acceptance criteria**
+- [ ] Unit tests for every rule, including tricky cases:
+  - title: "Senior Account Executive" fails; "Software Engineer, AI Platform" passes; "Staff Engineer" fails
+  - location: "Remote (US)" and "NYC or Remote" pass; "on-site Princeton" fails for a NYC-only preference
+  - years: "8+ years" fails; "3–5 years" and "5+ years preferred, or equivalent" pass to the LLM
+- [ ] A role posted in 3 passing locations leaves one `new` job and two `duplicate`s pointing to it
+- [ ] `jobscout score --dry-run` shows how many jobs each rule would filter
+**Out of scope:** LLM scoring.
+
+### S5.4: Fit assessment · 3 pts · Agent · depends on S5.3, S3.1, S3.2, S3.4
+**What this is:** For each job that passes the filters, the AI compares it to your experience bank and returns a score, matches, gaps, red flags and a short reason.
+**Scope**
+- `JobAssessment` schema (PROJECT_PLAN.md §8 [4]); `matches` reference experience-bank fact IDs.
+- `prompts/assess_v1.md`: your preferences and facts with IDs come first (passed as the cacheable prefix), then the job. Tell the model to flag postings that are senior in practice despite their label.
+- `pipeline/assess.py`: for active jobs in `new` status that passed filters:
+  - store the assessment with `prompt_version` and move the job to `scored`
+  - on `LLMOutputError`, move the job to `errored` with the error in `status_reason` and continue
+  - on `BudgetExceeded`, stop cleanly, leave remaining jobs in `new`, and record it in the run
+- Post-check: drop any match citing a fact ID that doesn't exist, and log a warning.
+- `jobscout score [--limit N] [--max-cost USD] [--rescore] [--retry-errored]`.
+**Acceptance criteria**
+- [ ] FakeLLM tests cover: a normal run, an invalid fact ID, an LLM failure (job `errored`, run continues), and the budget being hit mid-run
+- [ ] Already-scored jobs are skipped unless `--rescore`; `--retry-errored` moves `errored` jobs back to `new` first
+- [ ] Live spot check: score 10 real jobs and include the results table in the PR summary
+**Out of scope:** Digest.
+
+---
+
+## E6: Digest, shortlisting & scheduling
+**Goal:** A useful morning summary, plus an easy way to say "I want this one."
+
+### S6.1: Digest builder · 2 pts · Agent · depends on S5.4
+**What this is:** Builds the daily summary: top new matches with score, one-line reason and link, plus drafts waiting for you.
+**Scope**
+- `pipeline/digest.py`: select active jobs scored since the last digest, top `DIGEST_TOP_N` by score, exclude `skip`. For grouped jobs, list the other locations.
+- Include a one-line count of jobs dropped per filter rule, and a note if the budget limit stopped scoring early.
+- Render with Jinja to both HTML (email) and Markdown (webhook / terminal).
+- Track the last digest time (in `runs`).
+**Acceptance criteria**
+- [ ] Snapshot tests (syrupy) for HTML and Markdown output
+- [ ] Inactive jobs never appear
+- [ ] An empty day produces a short "no new matches" digest rather than an error
+**Out of scope:** Sending it.
+
+### S6.2: Notifiers · 2 pts · Agent · depends on S6.1
+**What this is:** Delivers the digest to your inbox, or to Discord/Slack. It only ever sends to you.
+**Scope**
+- `notify/email.py` (SMTP) and `notify/webhook.py`; choose via `DIGEST_CHANNEL`.
+- The recipient is a single fixed setting (`DIGEST_TO`), never taken from job data.
+- `jobscout digest [--preview]` prints instead of sending.
+**Acceptance criteria**
+- [ ] Mocked tests for both channels
+- [ ] A test confirms the only recipient is `DIGEST_TO`
+**Out of scope:** Any email to anyone other than you.
+
+### S6.3: Shortlist command · 1 pt · Agent · depends on S1.3
+**What this is:** How you tell the system "I'm interested in this job".
+**Scope:** `jobscout shortlist <job_id> [--note "..."]` → status `shortlisted`. `jobscout jobs list [--status ...]` shows a table.
+**Acceptance criteria**
+- [ ] Invalid transitions show a friendly message
+- [ ] The list command supports filtering by status and minimum score
+**Out of scope:** Web UI.
+
+### S6.4: Daily run & scheduling · 2 pts · Agent · depends on S2.5, S5.4, S6.2
+**What this is:** One command that runs everything in order, plus instructions for running it automatically every morning.
+**Scope**
+- `jobscout run`: ingest → filters → score → digest, each stage wrapped so one failure doesn't stop the others; one `runs` summary.
+- `--max-cost` passes through to the client's budget limit (S3.4) for this run. If scoring hits the limit, the digest is still built and sent.
+- Docs for scheduling with local cron or launchd (and a note on why GitHub Actions needs a hosted database).
+**Acceptance criteria**
+- [ ] An integration test with FakeLLM and fixture sources runs end to end
+- [ ] A test where the budget runs out during scoring still produces a digest that mentions it
+**Out of scope:** Cloud hosting.
+
+### S6.5: Turn it on · 1 pt · Daniel · depends on S6.4
+**Acceptance criteria**
+- [ ] The scheduled job runs for 3 days in a row and the digest arrives each morning
+
+---
+
+## E7: Fit evaluation
+**Goal:** Numbers that show how well the scoring matches your own judgment. This is a key portfolio piece.
+
+### S7.1: Labeling command · 2 pts · Agent · depends on S5.4
+**What this is:** A quick terminal tool that shows you jobs one at a time so you can mark apply / maybe / skip.
+**Scope**
+- `jobscout label [--n 50]`: shows title, company, location, short description (the AI score hidden by default to avoid bias); keys a/m/s, plus n for a note, q to quit and resume later.
+- Sampling: about 80% from scored jobs and 20% from `filtered_out` jobs (excluding `backfill`), in random order, with `sampled_from` recorded. Where a filtered job came from isn't shown while labeling.
+- Each new label is assigned to `dev` (~70%) or `holdout` (~30%) once, deterministically (e.g. by hashing the job ID), and never changes.
+- Stores answers in `labels` and exports to `evals/labels.csv` (git-ignored).
+**Acceptance criteria**
+- [ ] Resumes where you left off
+- [ ] A `--show-score` flag exists but is off by default
+- [ ] Tests: the sampling mix is roughly 80/20; a job's split never changes between runs
+**Out of scope:** Metrics.
+
+### S7.2: Label 60+ jobs · 1 pt · Daniel · depends on S7.1
+**Acceptance criteria**
+- [ ] At least 60 labels (aim for 100), at least 10 of them "apply", at least 10 sampled from `filtered_out`
+
+### S7.3: Fit eval runner · 2 pts · Agent · depends on S7.1
+**What this is:** Compares the AI's decisions with yours and reports how often they agree.
+**Scope**
+- `jobscout eval fit [--prompt-version N] [--split dev|holdout]` (default `dev`): re-score labeled jobs (or use stored assessments), compute agreement, precision and recall for "apply", and a confusion matrix.
+- Filter miss rate: the share of `filtered_out`-sampled jobs I labeled apply or maybe.
+- Report sample sizes and 95% Wilson intervals next to every rate.
+- Save results to `evals/results/fit_<date>_v<N>_<split>.json` and print a table. Only aggregate numbers go in results files, never job text or my notes.
+- Compare against the previous result if one exists.
+**Acceptance criteria**
+- [ ] Metrics and Wilson intervals unit-tested on a small hand-calculated example
+- [ ] Results file includes prompt version, model, split, sample size and cost
+**Out of scope:** Automatic prompt tuning.
+
+---
+
+## E8: Tailored resume & fabrication verifier
+**Goal:** One-click tailored resumes where every line is provably true. This is the centerpiece of the project.
+
+### S8.1: Resume schema & base resume · 2 pts · Agent · depends on S5.1
+**What this is:** Defines what a resume looks like as data, and your default version of it.
+**Scope**
+- Schemas from PROJECT_PLAN.md §8 [6]: `SourcedText` (`text`, `source_ids`) and `TailoredResume` (`summary: list[SourcedText]`, experience and project bullets as `SourcedText`, `skill_ids`).
+- Section headers (company, title, dates, location), education and skill names come **only** from the experience bank, through code.
+- `profile/base_resume.example.yaml` (committed, fictional) and `profile/base_resume.yaml` (git-ignored, yours): default summary sentences with sources, fact selection and order, and skill IDs.
+- `build_base_resume()` produces a `TailoredResume` from the base config with no LLM.
+**Acceptance criteria**
+- [ ] The base resume builds; every summary sentence and bullet has valid `source_ids`; every skill ID exists
+- [ ] Tests confirm headers and skill names can't be overridden by generated content
+**Out of scope:** Tailoring and rendering.
+
+### S8.2: PDF rendering · 2 pts · Agent · depends on S8.1
+**What this is:** Turns resume data into a clean one-page PDF.
+**Scope**
+- Jinja HTML template styled like your current resume, rendered to PDF with WeasyPrint.
+- Keep it ATS-friendly: single column, real selectable text, standard section headings, no text inside images.
+- A one-page check: warn if the output goes over one page.
+- `jobscout render-base` writes `output/base_resume.pdf`.
+- README setup note: WeasyPrint needs Pango on macOS (`brew install pango`) and the matching packages on Linux/CI.
+**Acceptance criteria**
+- [ ] The rendered base resume is one page and visually close to your current one
+- [ ] A test asserts a PDF is produced, reports its page count, and that extracted text (via `pypdf`) contains the name and a bullet
+**Out of scope:** Tailoring.
+
+### S8.3: Tailoring stage · 3 pts · Agent · depends on S8.1, S5.4
+**What this is:** For a shortlisted job, the AI picks and rewords your most relevant facts, writes a targeted summary and picks skills. Every sentence, summary included, must cite its sources.
+**Scope**
+- `prompts/tailor_v1.md`: job description + assessment + all facts and skills with IDs. Rules: rephrase only, keep the original meaning, never add numbers, scope, ownership, timing or frequency, cite `source_ids` for every summary sentence and bullet, and choose skills only by ID.
+- `pipeline/tailor.py` uses the `tailor` stage model → `TailoredResume` saved as a `drafts` row (`type=resume`, status `draft`); job moves to `draft_ready` only after verification (S8.5).
+- Only active, `shortlisted` jobs can be tailored.
+- `jobscout tailor <job_id>`.
+**Acceptance criteria**
+- [ ] FakeLLM test: output assembles with headers and skill names from the bank, not from the LLM
+- [ ] Summary sentences or bullets with missing or empty `source_ids` are rejected before saving
+- [ ] Unknown skill IDs are dropped with a warning
+**Out of scope:** Verification logic.
+
+### S8.4: Rule-based verifier · 2 pts · Agent · depends on S8.3
+**What this is:** Automatic checks that catch invented numbers and names without needing AI.
+**Scope**
+- `pipeline/verify.py::rule_check(sentence, facts)`, run on every summary sentence and bullet:
+  - every `source_id` exists
+  - every number or percentage in the sentence appears in the cited facts, after normalizing: "30+" ↔ "30+", "2x" ↔ "doubled"/"twice", spelled-out numbers ↔ digits
+  - capitalized product, company or tech names appear in the cited facts or the skills list. The first word of a sentence and common words are ignored, so "Built…" isn't treated as a name
+  - flagged risky words when the source doesn't support them ("led", "managed", "most recently", "directly with", "architected", "owned"), as warnings
+- Return a structured report per sentence: pass / fail / warn, with reasons.
+**Acceptance criteria**
+- [ ] Table-driven tests including:
+  - "cut response time 60%" when the source says 50% → fail
+  - "30+ tools" when the source says "30+" → pass; "35 tools" → fail
+  - "doubled throughput" when the source says "2x" → pass
+  - "Built a FastAPI service" when FastAPI is in the source → pass (no false positive on "Built")
+  - "Most recently built…" for a non-latest role → warn
+  - a faithful rephrase → pass
+**Out of scope:** LLM checks.
+
+### S8.5: LLM verifier & repair policy · 3 pts · Agent · depends on S8.4
+**What this is:** A second AI pass that reads each sentence next to its sources and flags anything overstated. Failing sentences are retried once, then dropped.
+**Scope**
+- `prompts/verify_v1.md`: for each summary sentence and bullet with its cited facts, return `supported: bool` and `issues` (added scope, ownership, seniority, timing, frequency, interaction type).
+- Uses the `verify` stage model (`LLM_MODEL_VERIFY`, optionally on `LLM_VERIFY_PROVIDER`). Log a warning if it's the same model as `tailor`.
+- Flow: rule check → LLM check → failing sentences regenerated once (with the issues fed back) → still failing → dropped.
+- Store the full `verifier_report` on the draft; move the job to `draft_ready`.
+**Acceptance criteria**
+- [ ] FakeLLM tests for pass, repair-then-pass and repair-then-drop, including a failing summary sentence
+- [ ] The report clearly lists dropped sentences and why
+- [ ] A test confirms the verifier call uses the `verify` stage model, not the `tailor` one
+**Out of scope:** Approval UI.
+
+### S8.6: Fabrication eval runner · 2 pts · Agent · depends on S8.5
+**What this is:** The tool that measures how good the verifier is at catching invented claims. You write the real test set in S8.7. If the same model wrote both the verifier and its test cases, the eval would mostly measure the model agreeing with itself.
+**Scope**
+- Case schema for `evals/fabrication_cases.yaml`: sentence, source facts, label (faithful / fabricated), error type (number, timing, ownership, scope, interaction, invented tool), `author` (daniel | agent), `reviewed` (bool).
+- A seed file with **only 6 cases** (one per error type) to test the runner; mark them `author: agent, reviewed: false`.
+- `jobscout eval fabrication`: catch rate by error type and false-positive rate, run through the full verifier (rule check + LLM check). Unreviewed cases are excluded from reported numbers. Results saved like S7.3.
+**Acceptance criteria**
+- [ ] Runs end to end on the seed file with FakeLLM; results table printed and saved
+- [ ] Unreviewed cases are counted separately and left out of the headline numbers (tested)
+- [ ] README section ready to show the numbers
+**Out of scope:** Writing the real case set.
+
+### S8.7: Write fabrication cases & audit real output · 2 pts · Daniel · depends on S8.6
+**What this is:** Building the test set the verifier is judged on, and checking real tailored resumes by hand.
+**Scope**
+- Write at least 30 cases yourself, based on your real facts. Include the real-world cases: "most recently" for a non-latest role; "work directly with stakeholders" when the source says "join client check-ins"; "led" when the source says "built". Include faithful rephrases too, so false positives are measured.
+- You can ask an agent to propose extra cases, but review each one and set `reviewed: true` yourself.
+- Tailor 5 real shortlisted jobs, read every sentence against its sources, and record anything the verifier missed in `evals/results/audit_<date>.md`.
+**Acceptance criteria**
+- [ ] 30+ reviewed cases, at least 4 per error type, at least 10 faithful
+- [ ] `jobscout eval fabrication` results saved; audit file written
+
+---
+
+## E9: Approval queue
+**Goal:** You review everything before it leaves the system, and nothing can be submitted automatically.
+
+### S9.1: Draft diff view · 2 pts · Agent · depends on S8.5
+**What this is:** Shows exactly how a tailored resume differs from your base resume, so reviewing a draft takes a minute rather than a full re-read.
+**Scope**
+- `pipeline/diff.py::diff_resume(base, tailored)`: summary sentences and bullets that were added, removed, reordered or reworded. A reworded item is matched to its base version by shared `source_ids`. Skills added and removed.
+- Render with `rich` (reworded items show old and new text one above the other).
+- `jobscout draft show <job_id>` prints the diff and the verifier report.
+**Acceptance criteria**
+- [ ] Table-driven tests for added, removed, reordered and reworded items, and skill changes
+- [ ] An identical draft reports "no changes"
+**Out of scope:** Review actions.
+
+### S9.2: Review command · 3 pts · Agent · depends on S9.1, S8.2
+**What this is:** A terminal screen that shows a draft next to the job and asks for your decision.
+**Scope**
+- `jobscout review [job_id]`: shows job summary, score and red flags, then the diff from S9.1, then the verifier report. Only active jobs in `draft_ready` appear.
+- Actions:
+  - **approve**
+  - **reject** (with reason): draft `rejected` with `rejection_reason`, job back to `shortlisted`
+  - **edit**: open the draft YAML in `$EDITOR`, then re-run the rule check and set `human_edited`. If a sentence fails, offer two choices: add the fact to the experience bank and re-check, or force-approve with `--override` and a reason, recorded in `drafts.overrides`.
+  - **skip**
+- On approve: render the PDF to `output/<company>_<title>.pdf`, mark the draft `approved`, print the application URL (and optionally open it in the browser).
+**Acceptance criteria**
+- [ ] Tests for approve, reject and edit flows (editor mocked), including an edit that fails the rule check and is overridden
+- [ ] Edited drafts are re-verified with the rule check before approval; an override without a reason is refused
+- [ ] The command never submits anything
+**Out of scope:** Web UI.
+
+### S9.3: Mark applied & application record · 1 pt · Agent · depends on S9.2
+**What this is:** After you submit an application yourself, you record it so follow-ups can be tracked.
+**Scope:** `jobscout mark-applied <job_id> [--channel ... --contact ... --note ...]` → `applications` row, status `applied`, `next_follow_up_at` = 5 business days later.
+**Acceptance criteria**
+- [ ] Follow-up date skips weekends (tested)
+**Out of scope:** Reminders (E12).
+
+### S9.4: Safety guardrail tests · 2 pts · Agent · depends on S9.2, S6.2
+**What this is:** Automated tests that keep the "nothing gets sent or submitted for you" promise, even as the code grows.
+**Scope**
+- A test that scans the source code for forbidden patterns (form-submission libraries, POSTs to job-board domains, LinkedIn automation) and fails if found.
+- A test that the notifier can only send to `DIGEST_TO`.
+- A test that no real profile or labels file is tracked by git (Hard rule 8).
+- A short "Safety" section in the README describing these guardrails.
+**Acceptance criteria**
+- [ ] Guardrail tests run in CI
+**Out of scope:** —
+
+---
+
+## E10: Ship v1: stats, docs, portfolio
+**Goal:** Make the project understandable and impressive to someone seeing it for the first time.
+
+### S10.1: Stats command · 2 pts · Agent · depends on S6.4
+**What this is:** A quick report on how the system is doing: cost, volume and where good jobs come from.
+**Scope:** `jobscout stats [--days 30]`: LLM cost per day and per stage, jobs per source, apply-rate by source, error rate, average score.
+**Acceptance criteria**
+- [ ] Tested on seeded data; prints readable tables
+**Out of scope:** Charts.
+
+### S10.2: README & architecture · 2 pts · Agent · depends on all v1 stories
+**What this is:** The front page of the repo.
+**Scope:** What it does, a Mermaid architecture diagram, safety guardrails, privacy (what's git-ignored and why), setup steps (including copying the example profile files), command reference, eval results tables with sample sizes and intervals, cost per day, and what's next.
+**Acceptance criteria**
+- [ ] A new reader can set it up from the README alone
+**Out of scope:** —
+
+### S10.3: Portfolio write-up · 1 pt · Daniel · depends on S10.2
+**What this is:** A short case study for your portfolio site (problem → design → hardest decision → eval results → what you learned). The fabrication verifier is the headline.
+**Acceptance criteria**
+- [ ] Published on your site with a link to the repo, and the repo linked from your resume
+
+---
+
+# Phase v2
+
+## E11: Embedding-based duplicate detection
+**Goal:** Recognize the same job posted on different boards (like the Makai role that appeared on 10 sites).
+
+### S11.1: Embeddings for jobs · 2 pts · Agent · depends on S3.1, S1.1
+**What this is:** Turns each job description into a vector so similar postings can be compared.
+**Scope:**
+- Migration adding `jobs.embedding` as `vector(<dim>)`, with the dimension written into the migration for the chosen `EMBEDDING_MODEL` (not read from settings). Switching models later means a new migration and re-embedding.
+- Embedding client (logged like LLM calls and covered by the budget limit), compute for jobs missing one, store in `jobs.embedding`, HNSW index.
+**Acceptance criteria**
+- [ ] Migration applies and rolls back cleanly
+- [ ] Only computed once per job; cost logged
+- [ ] A clear error if the model's output dimension doesn't match the column
+**Out of scope:** Matching.
+
+### S11.2: Fuzzy duplicate matching · 2 pts · Agent · depends on S11.1
+**What this is:** Links near-identical postings to one main ("canonical") job, so you only see and score them once.
+**Scope:** Within the same normalized company, similarity above the threshold (from config) → set `canonical_job_id`; duplicates skip scoring; record all sources a job appeared on.
+**Acceptance criteria**
+- [ ] Tests with fixture embeddings; the digest shows "also posted on: …"
+**Out of scope:** —
+
+### S11.3: Duplicate-detection eval · 2 pts · Agent · depends on S11.2
+**Scope:** 40+ labeled pairs (duplicate / not); precision and recall across thresholds; recommended threshold saved to results.
+**Acceptance criteria**
+- [ ] `jobscout eval dedupe` prints a threshold table
+
+## E12: Gmail (read-only) & follow-up tracking
+**Goal:** Catch jobs from alert emails, notice replies, and remind you when follow-ups are due.
+
+### S12.1: Gmail read-only connection · 2 pts · Agent + Daniel · depends on S0.2
+**What this is:** Lets JobScout *read* (never send) specific emails in your inbox.
+**Scope:** Google OAuth with the `gmail.readonly` scope only; token stored locally and git-ignored; `jobscout gmail auth` and `gmail test`. Daniel creates the Google Cloud OAuth client.
+**Acceptance criteria**
+- [ ] A test asserts the requested scope is exactly `gmail.readonly`
+**Out of scope:** Sending mail.
+
+### S12.2: Ingest job-alert emails · 3 pts · Agent · depends on S12.1, S3.1
+**What this is:** Reads alert emails from BuiltIn, Wellfound, etc. and adds those jobs to the pipeline.
+**Scope:** Gmail query by label or sender (configurable); extract job links and details (parsers where the format is stable, LLM fallback); `source="email:<sender>"`; track processed message IDs.
+**Acceptance criteria**
+- [ ] Fixture tests on saved sample emails; no message processed twice
+**Out of scope:** —
+
+### S12.3: Reply detection · 3 pts · Agent · depends on S12.1, S9.3
+**What this is:** Notices when a company or recruiter replies about one of your applications.
+**Scope:** Match incoming emails to `applications` by contact email or domain, company name and thread; update `last_contact_at` and status `replied`; flag uncertain matches for you to confirm.
+**Acceptance criteria**
+- [ ] Tests for a confident match, an uncertain match, and no match
+**Out of scope:** LinkedIn messages (not accessible; you log those manually with `jobscout contact log`).
+
+### S12.4: Follow-up reminders · 2 pts · Agent · depends on S12.3
+**What this is:** The digest lists applications that have gone quiet for 5–7 business days, with a draft nudge for you to send yourself.
+**Scope:** Due-follow-up query; digest section; a short draft follow-up (verified with the same fact rules); a limit of one nudge per contact unless you override it.
+**Acceptance criteria**
+- [ ] Holiday-aware option (configurable dates); tests for due/not-due logic
+**Out of scope:** Sending.
+
+## E13: Outreach drafts
+### S13.1: Outreach message drafts · 3 pts · Agent · depends on S8.5
+**What this is:** Drafts a short, specific LinkedIn note or email to a recruiter or engineer for a shortlisted job. You send it yourself.
+**Scope:** Variants: connection note (under 300 characters), follow-up DM, recruiter email. Same `source_ids` + verifier pipeline as resumes; character-limit check; stored as `drafts` (`type=outreach`); shown in `review`.
+**Acceptance criteria**
+- [ ] The connection note is always under 300 characters
+- [ ] Verifier blocks unsupported claims (test cases from E8 reused)
+**Out of scope:** Finding contacts automatically or sending anything.
+
+### S13.2: Contact log · 2 pts · Agent · depends on S9.3
+**Scope:** `jobscout contact log <job_id> --name --channel --note` for LinkedIn conversations the system can't see; feeds follow-up reminders.
+**Acceptance criteria**
+- [ ] Logged contacts appear in follow-up calculations
+
+## E14: Web UI for the approval queue
+### S14.1: Read-only API · 2 pts · Agent · depends on E9
+**Scope:** FastAPI endpoints: list jobs (filters), job detail with assessment, drafts with verifier reports, stats. Local only (bound to localhost).
+**Acceptance criteria**
+- [ ] OpenAPI docs generated; endpoint tests
+
+### S14.2: Review actions API · 2 pts · Agent · depends on S14.1
+**Scope:** Shortlist, approve or reject a draft, edit a draft (re-verified), mark applied. Same status rules and guardrails as the CLI.
+**Acceptance criteria**
+- [ ] Reuses the same functions as the CLI (no duplicated logic)
+
+### S14.3: UI pages · 3 pts · Agent · depends on S14.2
+**Scope:** A simple React + TypeScript (or server-rendered HTML) UI: job list, job detail, side-by-side resume change view with the verifier report, approve/reject buttons, and a "Open application" link.
+**Acceptance criteria**
+- [ ] Full review flow usable without the CLI
+- [ ] No button that submits an application
+
+### S14.4: Stats page · 1 pt · Agent · depends on S14.1, S10.1
+**Scope:** Simple charts for cost per day, jobs per source and eval results.
+
+---
+
+# Phase v3 (optional)
+
+## E15: MCP server
+### S15.1: Read-only MCP tools · 2 pts · Agent · depends on E9
+**What this is:** Lets you ask Claude or Cursor things like "what are today's best matches?" using JobScout as a tool.
+**Scope:** MCP server exposing `search_jobs`, `get_job`, `get_assessment`, `get_draft`, `get_stats`.
+**Acceptance criteria**
+- [ ] Works from Claude Desktop or Cursor with documented config
+
+### S15.2: Draft tools behind approval · 2 pts · Agent · depends on S15.1
+**Scope:** `shortlist_job`, `request_tailored_resume`; results go into the normal approval queue; no tool can approve, apply or send.
+**Acceptance criteria**
+- [ ] Tests confirm no MCP tool changes a job to `approved` or `applied`

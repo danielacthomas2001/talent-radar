@@ -1,0 +1,52 @@
+# JobScout
+
+A personal job-search agent: it collects postings from public job boards, scores them against my experience, and drafts tailored resumes where every sentence traces back to a real fact. Nothing is ever submitted or sent automatically.
+
+Work in progress. See `PROJECT_PLAN.md` for the design and `BACKLOG.md` for the stories.
+
+## Setup
+
+Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 if needed) and Docker.
+
+```sh
+make install     # create .venv and install dependencies
+cp .env.example .env
+make db-up       # start Postgres + pgvector in Docker and wait until it's healthy
+make db-migrate  # apply migrations to DATABASE_URL
+make test
+```
+
+The default `.env.example` URLs match `docker-compose.yml` (user, password and database `jobscout`, on `localhost:5432`). If port 5432 is taken, start the database with `POSTGRES_PORT=5433 make db-up` and change the port in both URLs in `.env`.
+
+### Test database
+
+Tests marked `db` use a separate database, `TEST_DATABASE_URL` (default `jobscout_test`). The test run creates it if needed and migrates it once per session. Each test runs inside a transaction that is rolled back afterwards, even if the code under test calls `commit()`. If `TEST_DATABASE_URL` isn't set, `db` tests are skipped (or fail, with `pytest --require-db`); if it's set but the database is down, they fail.
+
+### CI
+
+`.github/workflows/ci.yml` runs on every push and pull request: it starts a pgvector Postgres service container, installs with `uv sync --locked`, runs `ruff check` and `ruff format --check`, applies migrations, and runs `pytest -m "not live" --require-db`, so `db` tests can't be silently skipped and `live` tests never run. The test run refuses to start if `TEST_DATABASE_URL` equals `DATABASE_URL`.
+
+### Migrations
+
+Alembic migrations live in `src/jobscout/db/migrations/`. Create one with `uv run alembic revision -m "describe change"`; it reads the database URL from settings, never from `alembic.ini`.
+
+## Configuration
+
+Settings are read from `.env` in the project root (and the environment, which takes precedence), so commands work from any subdirectory. Only `DATABASE_URL` is required; `.env.example` lists every setting. LLM models are set per stage (`LLM_MODEL_EXTRACT`, `_ASSESS`, `_TAILOR`, `_VERIFY`), each falling back to `LLM_MODEL_DEFAULT`.
+
+The company watchlist lives in `config/companies.yaml`: each entry has `name`, `ats_type` (`greenhouse`, `lever` or `ashby`), `ats_slug`, `careers_url` and optional `notes`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make install` | Install dependencies with uv |
+| `make lint` | `ruff check` and `ruff format --check` |
+| `make format` | Auto-fix lint issues and format code |
+| `make test` | Run the test suite (start the database first for `db` tests) |
+| `make db-up` / `make db-down` | Start / stop the Postgres container (data is kept in a named volume) |
+| `make db-migrate` | Apply Alembic migrations to `DATABASE_URL` |
+
+The app itself runs as `uv run jobscout <command>` (or `jobscout` with `.venv` activated); `jobscout --help` lists the commands, most of which are placeholders for now. `--verbose` / `-v` turns on debug logs. Logs are JSON lines on stderr, with a `stage` field when a pipeline stage logs.
+
+Tests marked `live` (real network or LLM calls) are skipped by default. Run them with `uv run pytest --run-live`.
