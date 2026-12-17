@@ -49,22 +49,24 @@ When done: run `make lint` and `make test`, then summarize what changed, any ass
 |---|---|---|---|
 | E0 | Foundation & tooling | v1 | 8 |
 | E1 | Data model | v1 | 6 |
-| E2 | Job ingestion (ATS boards) | v1 | 16 |
+| E2 | Job ingestion (ATS boards) | v1 | 17 |
 | E3 | LLM foundation | v1 | 8 |
 | E4 | Hacker News "Who's Hiring" | v1 | 5 |
 | E5 | Profile, filters & fit scoring | v1 | 9 |
 | E6 | Digest, shortlisting & scheduling | v1 | 8 |
 | E7 | Fit evaluation | v1 | 5 |
+| E16 | Company discovery (grow the watchlist) | v1 | 12 |
 | E8 | Tailored resume & fabrication verifier | v1 | 16 |
 | E9 | Approval queue | v1 | 8 |
 | E10 | Ship v1: stats, docs, portfolio | v1 | 5 |
 | E11 | Embedding-based duplicate detection | v2 | 6 |
-| E12 | Gmail (read-only) & follow-up tracking | v2 | 10 |
+| E12 | Gmail (read-only) & follow-up tracking | v1→v2 | 10 |
 | E13 | Outreach drafts | v2 | 5 |
 | E14 | Web UI for the approval queue | v2 | 8 |
 | E15 | MCP server | v3 (optional) | 4 |
 
-Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → E9 → E10. HN (E4) can wait until scoring works, since its postings are messier.
+Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → **E16** → **E12 (S12.1–S12.2 alert ingest)** → **E4** → E8 → E9 → E10 → E12 (S12.3–S12.4).  
+Board APIs are per-company, so a small hand list misses most openings. Discovery grows the watchlist after filters and budget exist. Alert emails come next (other ATSs). HN stays later because its postings are messier.
 
 ---
 
@@ -98,9 +100,10 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
   - `PROJECT_ROOT` (default: the directory containing `pyproject.toml`), plus derived paths for `config/`, `profile/`, `prompts/`, `output/`, `evals/`
   - `PROFILE_PATH` (default `profile/experience_bank.yaml`)
   - `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL_DEFAULT`, and per-stage overrides `LLM_MODEL_EXTRACT`, `LLM_MODEL_ASSESS`, `LLM_MODEL_TAILOR`, `LLM_MODEL_VERIFY` (each falls back to the default); optional `LLM_VERIFY_PROVIDER` / `LLM_VERIFY_API_KEY`
-  - `EMBEDDING_MODEL`, `MAX_DAILY_COST_USD`, `BACKFILL_DAYS` (default 14)
+  - `EMBEDDING_MODEL`, `MAX_DAILY_COST_USD`
   - `DIGEST_CHANNEL` (email|webhook), `DIGEST_TO`, `SMTP_*`, `WEBHOOK_URL`, `DIGEST_TOP_N`
-- `config/companies.yaml` loader with a Pydantic schema: `name`, `ats_type` (greenhouse|lever|ashby), `ats_slug`, `careers_url`, `notes` (optional).
+  - Discovery knobs arrive in E16 (`DISCOVER_PROMOTE_MAX_PER_DAY`, `HOT_MATCH_DAYS`, `HOT_PRIORITY_MIN`); leave them out of S0.2 unless already needed.
+- `config/companies.yaml` loader with a Pydantic schema: `name`, `ats_type` (greenhouse|lever|ashby), `ats_slug`, `careers_url`, `notes` (optional), `priority` (optional int). This file is the **seed / pinned** watchlist; the DB is the runtime source of truth after import (see E16).
 - Include 2 example companies in the YAML.
 **Acceptance criteria**
 - [ ] Missing required settings raise a clear error naming the missing variable
@@ -153,9 +156,9 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S1.1: Companies & jobs tables · 2 pts · Agent · depends on S0.3
 **What this is:** Tables to store the companies you watch and the jobs found.
 **Scope**
-- SQLAlchemy models + Alembic migration for `companies` and `jobs` (fields from PROJECT_PLAN.md §6, including `last_seen_at`, `is_active`, `dedupe_key`, `description_hash`, `status_reason`). **No `embedding` column yet**; it's added in S11.1.
-- Unique constraint on (`source`, `source_job_id`); index on `dedupe_key`, `status`, `first_seen_at`.
-- `status` as an enum with exactly the statuses in the PROJECT_PLAN.md §4 transition table (including `errored` and `duplicate`).
+- SQLAlchemy models + Alembic migration for `companies` and `jobs` (fields from PROJECT_PLAN.md §6, including nullable `company_id`, `company_name`, `last_seen_at`, `is_active`, `dedupe_key`, `description_hash`, `status_reason`, and company fields `pinned`, `discovered_via`, `priority`, `last_matched_at`, `last_polled_at`, `poll_tier`). **No `embedding` column yet**; it's added in S11.1.
+- Unique constraint on (`source`, `source_job_id`); unique on `companies.ats_type` + `ats_slug`; index on `dedupe_key`, `status`, `first_seen_at`, `companies.poll_tier`, `companies.priority`.
+- `status` and `remote_type` as `VARCHAR` + `CHECK` (see §6 conventions), with Python `StrEnum`s covering exactly the §4 statuses and the four `remote_type` values.
 **Acceptance criteria**
 - [ ] Migration applies and rolls back cleanly
 - [ ] DB test inserts a company and a job and reads them back
@@ -222,30 +225,33 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Out of scope:** Other sources.
 
 ### S2.5: Ingest command · 3 pts · Agent · depends on S2.2–S2.4
-**What this is:** The `talent-radar ingest` command that goes through your watchlist, collects jobs from each board, removes exact duplicates and saves new ones.
+**What this is:** The `talent-radar ingest` command that syncs the seed watchlist, polls due companies, collects jobs, removes exact duplicates and saves new ones.
 **Scope**
-- For each company in `companies.yaml`, pick the matching adapter, fetch, normalize, and compute `dedupe_key` (normalized company + title + location) and `description_hash`.
+- Import `config/companies.yaml` into `companies`: upsert by (`ats_type`, `ats_slug`), set `pinned=true`, `discovered_via=seed`, default `poll_tier=hot`, and apply optional YAML `priority`. Pinned seed rows are never deleted by import.
+- Poll companies due this run (for M1: all watchlist rows; E16 adds hot/cold cadence). Higher `priority` first.
+- For each due company, pick the matching adapter, fetch, normalize, and compute `dedupe_key` (normalized company + title + location) and `description_hash`. Update `last_polled_at`.
 - Upsert jobs following PROJECT_PLAN.md §8 [1]–[2]: new ones get status `new`; `first_seen_at` only on first insert; `last_seen_at` on every sighting; a changed `description_hash` updates the description without changing status.
 - A new job whose `dedupe_key` matches a job from a different source becomes `duplicate` with `canonical_job_id` set to the earliest one.
 - One `runs` row per run with counts (fetched, new, updated, duplicate, errors) and error details per company.
 - One failing company must not stop the run.
 **Acceptance criteria**
 - [ ] Running twice in a row creates no duplicates; the second run reports 0 new
+- [ ] Seed YAML import creates/updates `companies` rows and does not wipe pinned notes/priority on re-import unless changed in YAML
 - [ ] A company whose request fails is logged in `runs.errors` and the others still ingest
 - [ ] A cross-source exact duplicate is marked `duplicate` and points to the earlier job (tested)
 - [ ] Prints a short summary table at the end
-**Out of scope:** Closed postings and backfill (S2.6), scoring, HN, emails.
+**Out of scope:** Closed-posting detection (S2.6), discovery probes (E16), scoring, HN, emails.
 
-### S2.6: Closed postings & first-run backfill · 2 pts · Agent · depends on S2.5
-**What this is:** Notices when a posting is taken down, and stops the very first ingest of a company from flooding scoring and the digest with old jobs.
+### S2.6: Closed postings & new-company ingest · 2 pts · Agent · depends on S2.5
+**What this is:** Notices when a posting is taken down, and defines what happens the first time a newly added company is polled — without hiding still-open roles by age.
 **Scope** (PROJECT_PLAN.md §8 [1])
 - After a company's fetch **succeeds**, its active jobs that weren't in the response get `is_active = false`. A failed fetch changes nothing. A job that reappears becomes active again.
-- On a company's first ingest, jobs posted more than `BACKFILL_DAYS` ago, or with no posting date, are stored as `filtered_out` with reason `backfill`.
-- `talent-radar ingest --no-backfill` disables this for one run.
+- On a company's **first successful poll** (no prior `last_polled_at`), keep every fetched job that will be filtered/scored normally — including older `posted_at` values. Do **not** mark open roles `filtered_out` for age. Cost control for a large first poll is `--max-cost` / company `priority` at score time, not an ingest age cutoff.
+- Record whether the poll was a first poll in the run counts (e.g. `first_poll_companies`).
 **Acceptance criteria**
 - [ ] Tests: a job removed from the fixture becomes inactive; a failed fetch leaves all jobs active; a reappearing job becomes active again
-- [ ] Tests: first ingest of a company backfills old jobs; a later ingest of the same company doesn't
-**Out of scope:** Non-ATS sources (HN and email don't publish full boards).
+- [ ] Tests: a brand-new company's 30-day-old matching role is stored as `new` (not `filtered_out` / `backfill`)
+**Out of scope:** Non-ATS sources (HN and email don't publish full boards); light list-then-filter probes (E16).
 
 ### S2.7: ATS detector helper · 2 pts · Agent · depends on S2.1
 **What this is:** A small tool where you paste a company's careers page URL and it tells you which ATS they use and the slug to add to your watchlist.
@@ -257,12 +263,13 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - [ ] Prints "unknown / unsupported ATS" cleanly when nothing matches
 **Out of scope:** Workday and other ATSs.
 
-### S2.8: Build the starting watchlist · 1 pt · Daniel · depends on S2.7
-**What this is:** Choosing the 15–25 companies you actually want to track.
-**Scope:** Use `detect-ats` on companies you're interested in (AI startups in NYC, YC companies, the forward deployed engineering employers from your search) and add them to `companies.yaml`.
+### S2.8: Build the starting watchlist · 2 pts · Daniel · depends on S2.7
+**What this is:** Building a high-signal seed list large enough that M1 is useful, before automated discovery exists.
+**Scope:** Use `detect-ats` on YC companies hiring in NYC / Remote-US, known forward-deployed / AI employers, and a few NYC portfolio picks. Add them to `config/companies.yaml` with sensible `priority` (favorite targets highest). Pin happens automatically on seed import.
 **Acceptance criteria**
-- [ ] At least 15 companies, spread across the three ATS types
+- [ ] At least **75** companies (aim 75–100), spread across Greenhouse, Lever and Ashby
 - [ ] `talent-radar ingest` pulls jobs from all of them
+- [ ] Notes or priority mark the ~10 you care about most
 
 ---
 
@@ -379,7 +386,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - Each rule returns pass or fail with a reason; failing jobs move to `filtered_out` with the rule name and reason in `status_reason`.
 - Rules are plain functions in a list, so they're easy to add to.
 - After filtering, group passing jobs with the same company and normalized title: one stays `new`, the others become `duplicate` of it, so a role posted in 5 locations is scored once (PROJECT_PLAN.md §8 [2]).
-- `talent-radar score --refilter` moves `filtered_out` jobs (except `backfill`) back to `new` and re-runs the filters.
+- `talent-radar score --refilter` moves `filtered_out` jobs back to `new` and re-runs the filters.
 **Acceptance criteria**
 - [ ] Unit tests for every rule, including tricky cases:
   - title: "Senior Account Executive" fails; "Software Engineer, AI Platform" passes; "Staff Engineer" fails
@@ -395,13 +402,16 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - `JobAssessment` schema (PROJECT_PLAN.md §8 [4]); `matches` reference experience-bank fact IDs.
 - `prompts/assess_v1.md`: your preferences and facts with IDs come first (passed as the cacheable prefix), then the job. Tell the model to flag postings that are senior in practice despite their label.
 - `pipeline/assess.py`: for active jobs in `new` status that passed filters:
+  - process in **priority order**: higher `companies.priority` first, then newer `posted_at` / `first_seen_at` (PROJECT_PLAN.md §8 Cost control)
   - store the assessment with `prompt_version` and move the job to `scored`
+  - when a job passes filters for a watchlist company, set `companies.last_matched_at`
   - on `LLMOutputError`, move the job to `errored` with the error in `status_reason` and continue
   - on `BudgetExceeded`, stop cleanly, leave remaining jobs in `new`, and record it in the run
 - Post-check: drop any match citing a fact ID that doesn't exist, and log a warning.
 - `talent-radar score [--limit N] [--max-cost USD] [--rescore] [--retry-errored]`.
 **Acceptance criteria**
 - [ ] FakeLLM tests cover: a normal run, an invalid fact ID, an LLM failure (job `errored`, run continues), and the budget being hit mid-run
+- [ ] When the budget stops a run mid-way, higher-priority companies' jobs were scored before lower-priority ones (tested)
 - [ ] Already-scored jobs are skipped unless `--rescore`; `--retry-errored` moves `errored` jobs back to `new` first
 - [ ] Live spot check: score 10 real jobs and include the results table in the PR summary
 **Out of scope:** Digest.
@@ -448,11 +458,12 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Scope**
 - `talent-radar run`: ingest → filters → score → digest, each stage wrapped so one failure doesn't stop the others; one `runs` summary.
 - `--max-cost` passes through to the client's budget limit (S3.4) for this run. If scoring hits the limit, the digest is still built and sent.
+- Ingest respects company `poll_tier` once E16 lands (`hot` every run; `cold` weekly unless `--include-cold`).
 - Docs for scheduling with local cron or launchd (and a note on why GitHub Actions needs a hosted database).
 **Acceptance criteria**
 - [ ] An integration test with FakeLLM and fixture sources runs end to end
 - [ ] A test where the budget runs out during scoring still produces a digest that mentions it
-**Out of scope:** Cloud hosting.
+**Out of scope:** Cloud hosting; implementing discovery itself (E16).
 
 ### S6.5: Turn it on · 1 pt · Daniel · depends on S6.4
 **Acceptance criteria**
@@ -467,7 +478,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **What this is:** A quick terminal tool that shows you jobs one at a time so you can mark apply / maybe / skip.
 **Scope**
 - `talent-radar label [--n 50]`: shows title, company, location, short description (the AI score hidden by default to avoid bias); keys a/m/s, plus n for a note, q to quit and resume later.
-- Sampling: about 80% from scored jobs and 20% from `filtered_out` jobs (excluding `backfill`), in random order, with `sampled_from` recorded. Where a filtered job came from isn't shown while labeling.
+- Sampling: about 80% from scored jobs and 20% from `filtered_out` jobs, in random order, with `sampled_from` recorded. Where a filtered job came from isn't shown while labeling.
 - Each new label is assigned to `dev` (~70%) or `holdout` (~30%) once, deterministically (e.g. by hashing the job ID), and never changes.
 - Stores answers in `labels` and exports to `evals/labels.csv` (git-ignored).
 **Acceptance criteria**
@@ -492,6 +503,83 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - [ ] Metrics and Wilson intervals unit-tested on a small hand-calculated example
 - [ ] Results file includes prompt version, model, split, sample size and cost
 **Out of scope:** Automatic prompt tuning.
+
+---
+
+## E16: Company discovery (grow the watchlist)
+**Goal:** Find more companies that use Greenhouse/Lever/Ashby and promote them onto the watchlist when they have a matching open role — without turning discovery into a separate job scraper.
+**When:** After M2 (filters, scoring, budget). Before alert-email ingest and Hacker News.
+**Depends on:** S2.7 (detect-ats), S5.3 (title/location filters), S3.4 (budget), S2.5 (DB watchlist ingest).
+
+### S16.1: Candidate schema & loaders · 2 pts · Agent · depends on S2.5, S5.1
+**What this is:** A place to park company names and websites (or known ATS slugs) before they join the watchlist.
+**Scope**
+- Table or store for `discovery_candidates`: name, website/careers_url, suggested `ats_type`/`ats_slug` (nullable), `discovered_via`, raw metadata (json), status (`new` | `probed` | `promoted` | `rejected` | `unsupported_ats`), last_probed_at, notes.
+- Loaders that read **local data files** only (Hard rule 2): `config/discovery_sources/*.yaml` or checked-in JSON dumps. Ship one fictional fixture plus a documented path for a YC-style dump you download yourself (do not commit large third-party dumps unless license-clear and useful).
+- `talent-radar discover candidates [--source yc|manual|…]` refreshes candidates; re-runs don't duplicate the same website/slug.
+**Acceptance criteria**
+- [ ] Fixture loader test creates candidates with `discovered_via` set
+- [ ] Re-import is idempotent
+- [ ] README notes how to obtain an allowed YC/directory dump and where to put it
+**Out of scope:** HTTP scraping of VC portfolio HTML pages; probing boards.
+
+### S16.2: Probe candidates · 3 pts · Agent · depends on S16.1, S2.7, S5.3
+**What this is:** For each candidate, figure out the ATS and check whether any live posting matches your title+location rules — cheaply.
+**Scope** (PROJECT_PLAN.md §5.1, §8 [1] light fetch)
+- `talent-radar discover probe [--limit N] [--source …]`:
+  - resolve ATS via known slug or `detect-ats`
+  - light-fetch the board when the API allows titles/locations without full descriptions; otherwise fetch normally but still apply title+location **before** storing full text when practical
+  - apply the same title+location hard-filter functions as S5.3 (shared code, not a copy)
+  - record probe result on the candidate: match count, sample titles, `unsupported_ats`, errors
+- Rate-limit politely (reuse `sources/http.py`). One failing candidate must not stop the batch.
+- Update a `runs` row with `kind=discover`.
+**Acceptance criteria**
+- [ ] Fake HTTP + fixture boards: a matching Engineer role in NYC marks the candidate as having matches; a Sales-only board records zero matches
+- [ ] Non-matches are not promoted; optional storage of filtered sample jobs uses `filtered_out` with a clear reason (for eval sampling) and does not enqueue LLM scoring
+- [ ] Live spot check on ≤10 candidates documented in the PR summary
+**Out of scope:** Writing to the watchlist (S16.3); full 10k directory sweeps as default.
+
+### S16.3: Promote to watchlist · 2 pts · Agent · depends on S16.2
+**What this is:** You choose which probed matches become daily/weekly poll targets.
+**Scope**
+- `talent-radar discover promote [--matched-only] [--apply] [--max N]`:
+  - default (**without** `--apply`): print a reviewable table / YAML snippet of candidates with matches; change nothing
+  - with `--apply`: upsert into `companies` with `pinned=false`, `discovered_via` from the candidate, default `priority` below pinned seed, `poll_tier=hot` initially, mark candidate `promoted`
+  - never demote or delete `pinned` seed companies; never create a second row for the same (`ats_type`, `ats_slug`)
+- Daily promote cap setting (e.g. `DISCOVER_PROMOTE_MAX_PER_DAY`) enforced when `--apply` is used.
+**Acceptance criteria**
+- [ ] Without `--apply`, DB watchlist unchanged (tested)
+- [ ] `--apply` promotes a matched candidate once; second run is a no-op
+- [ ] Promoting a slug that already exists as pinned leaves the pinned row and merges non-destructively
+**Out of scope:** Auto-promote on a schedule (optional later; not required for v1).
+
+### S16.4: Hot/cold polling · 2 pts · Agent · depends on S16.3, S2.5, S5.4
+**What this is:** Stop hammering boards that never match you; keep favorites and recent matches fresh.
+**Scope**
+- Rules: `pinned` or `priority >= HOT_PRIORITY_MIN` or `last_matched_at` within `HOT_MATCH_DAYS` (e.g. 30) → `poll_tier=hot`; otherwise after a quiet period → `cold`.
+- Ingest (S2.5) polls `hot` every run and `cold` only if due (weekly) or `--include-cold`.
+- `talent-radar watchlist list` shows tier, priority, last_matched_at, discovered_via.
+**Acceptance criteria**
+- [ ] Tests: a quiet discovered company moves to cold and is skipped on a mid-week ingest; `--include-cold` fetches it
+- [ ] A new match sets `last_matched_at` and returns the company to hot
+**Out of scope:** Per-host adaptive rate limits beyond existing HTTP client behavior.
+
+### S16.5: ATS directory source (optional sweep) · 2 pts · Agent · depends on S16.2
+**What this is:** Load a public Greenhouse/Lever/Ashby slug directory from a local file and probe in batches — after filters work, not as the M1 path.
+**Scope**
+- Loader for a simplified local JSON/CSV of `{name, ats_type, ats_slug}` (document where to download a snapshot such as a LastRound-style dump; do not scrape LinkedIn or ToS-restricted pages).
+- `talent-radar discover probe --source ats_directory --limit N` with strong defaults (`N` small, sleep between hosts).
+- Docs: full multi-hour sweeps are manual/weekly, not part of `talent-radar run`.
+**Acceptance criteria**
+- [ ] Fixture of 5 slugs probes without network using recorded responses
+- [ ] README warns about runtime and incompleteness of directory snapshots
+**Out of scope:** Scheduling a 10k sweep inside the daily cron.
+
+### S16.6: First discovery batch · 1 pt · Daniel · depends on S16.3
+**What this is:** You download an allowed YC (and optionally directory) dump, probe, and promote real matches.
+**Acceptance criteria**
+- [ ] At least 25 promoted non-seed companies with a documented `discovered_via`
+- [ ] Seed pinned list still intact; `stats` shows shortlists by `discovered_via` after a few days of use
 
 ---
 
@@ -647,7 +735,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 
 ### S10.1: Stats command · 2 pts · Agent · depends on S6.4
 **What this is:** A quick report on how the system is doing: cost, volume and where good jobs come from.
-**Scope:** `talent-radar stats [--days 30]`: LLM cost per day and per stage, jobs per source, apply-rate by source, error rate, average score.
+**Scope:** `talent-radar stats [--days 30]`: LLM cost per day and per stage, jobs per source, apply-rate by source, shortlist/apply rate by `companies.discovered_via`, error rate, average score, watchlist size by `poll_tier`.
 **Acceptance criteria**
 - [ ] Tested on seeded data; prints readable tables
 **Out of scope:** Charts.
@@ -696,6 +784,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 
 ## E12: Gmail (read-only) & follow-up tracking
 **Goal:** Catch jobs from alert emails, notice replies, and remind you when follow-ups are due.
+**Sequencing:** Build **S12.1–S12.2 right after E16** (milestone M2.6), before Hacker News — alerts catch Workday and other ATSs discovery cannot. Leave **S12.3–S12.4** until after you are marking applications (post E9 / M5).
 
 ### S12.1: Gmail read-only connection · 2 pts · Agent + Daniel · depends on S0.2
 **What this is:** Lets Talent Radar *read* (never send) specific emails in your inbox.
@@ -704,12 +793,13 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - [ ] A test asserts the requested scope is exactly `gmail.readonly`
 **Out of scope:** Sending mail.
 
-### S12.2: Ingest job-alert emails · 3 pts · Agent · depends on S12.1, S3.1
+### S12.2: Ingest job-alert emails · 3 pts · Agent · depends on S12.1, S3.1, S5.3
 **What this is:** Reads alert emails from BuiltIn, Wellfound, etc. and adds those jobs to the pipeline.
-**Scope:** Gmail query by label or sender (configurable); extract job links and details (parsers where the format is stable, LLM fallback); `source="email:<sender>"`; track processed message IDs.
+**Scope:** Gmail query by label or sender (configurable); extract job links and details (parsers where the format is stable, LLM fallback); `source="email:<sender>"`; track processed message IDs. Jobs go through the same hard filters and scoring as board jobs (`company_id` null unless the company is already on the watchlist).
 **Acceptance criteria**
 - [ ] Fixture tests on saved sample emails; no message processed twice
-**Out of scope:** —
+- [ ] A matching alert job can be scored without creating a `companies` row
+**Out of scope:** Auto-adding alert companies to the watchlist (optional later via discover promote).
 
 ### S12.3: Reply detection · 3 pts · Agent · depends on S12.1, S9.3
 **What this is:** Notices when a company or recruiter replies about one of your applications.

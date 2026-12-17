@@ -1,6 +1,9 @@
-# Company watchlist: which job boards `talent-radar ingest` reads.
-# Fields: name, ats_type (greenhouse | lever | ashby), ats_slug, careers_url, notes (optional).
-# The two entries below are examples; the real watchlist is built in S2.8.
+# Seed / pinned company list. Import (S2.5) upserts these into the DB `companies`
+# table; that table is the runtime watchlist. Discovery (E16) can add more rows
+# without editing this file.
+# Fields: name, ats_type (greenhouse | lever | ashby), ats_slug, careers_url,
+# notes (optional), priority (optional int; higher = poll/score first).
+# The two entries below are examples; the real seed list is built in S2.8.
 
 companies:
   - name: Anthropic
@@ -8,6 +11,7 @@ companies:
     ats_slug: anthropic
     careers_url: https://www.anthropic.com/careers
     notes: Example entry.
+    priority: 200
 
   - name: Palantir
     ats_type: lever

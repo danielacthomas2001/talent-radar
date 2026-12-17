@@ -34,7 +34,7 @@ Alembic migrations live in `src/talent_radar/db/migrations/`. Create one with `u
 
 Settings are read from `.env` in the project root (and the environment, which takes precedence), so commands work from any subdirectory. Only `DATABASE_URL` is required; `.env.example` lists every setting. LLM models are set per stage (`LLM_MODEL_EXTRACT`, `_ASSESS`, `_TAILOR`, `_VERIFY`), each falling back to `LLM_MODEL_DEFAULT`.
 
-The company watchlist lives in `config/companies.yaml`: each entry has `name`, `ats_type` (`greenhouse`, `lever` or `ashby`), `ats_slug`, `careers_url` and optional `notes`.
+`config/companies.yaml` is the **seed / pinned** company list (hand-curated starting watchlist). Each entry has `name`, `ats_type` (`greenhouse`, `lever` or `ashby`), `ats_slug`, `careers_url`, and optional `notes` / `priority`. After import (S2.5), the DB `companies` table is the runtime source of truth.
 
 ## Commands
 

@@ -53,13 +53,13 @@ def test_invalid_value_names_the_variable(project: Path) -> None:
 
 
 def test_reads_env_file_from_project_root(project: Path) -> None:
-    write_env(project, f"DATABASE_URL={DB_URL}\nLLM_API_KEY=sk-test\nBACKFILL_DAYS=7\n")
+    write_env(project, f"DATABASE_URL={DB_URL}\nLLM_API_KEY=sk-test\nMAX_DAILY_COST_USD=2.5\n")
     settings = load_settings()
 
     assert settings.database_url == DB_URL
     assert settings.llm_api_key is not None
     assert settings.llm_api_key.get_secret_value() == "sk-test"
-    assert settings.backfill_days == 7
+    assert settings.max_daily_cost_usd == 2.5
     assert settings.project_root == project
 
 
@@ -73,10 +73,11 @@ def test_defaults(project: Path) -> None:
     write_env(project, f"DATABASE_URL={DB_URL}\n")
     settings = load_settings()
 
-    assert settings.backfill_days == 14
+    assert settings.max_daily_cost_usd == 1.0
     assert settings.llm_provider == "anthropic"
     assert settings.digest_channel == "email"
     assert settings.llm_api_key is None
+    assert not hasattr(settings, "backfill_days")
 
 
 def test_secrets_are_hidden_in_repr(project: Path) -> None:
@@ -160,13 +161,16 @@ companies:
     ats_slug: globex
     careers_url: https://globex.example/jobs
     notes: hiring AI engineers
+    priority: 200
 """,
     )
     acme, globex = load_companies(path)
 
     assert acme.ats_type == "ashby"
     assert acme.notes is None
+    assert acme.priority is None
     assert globex.notes == "hiring AI engineers"
+    assert globex.priority == 200
 
 
 def test_invalid_ats_type_names_the_company(tmp_path: Path) -> None:

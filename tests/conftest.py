@@ -54,11 +54,15 @@ def create_database_if_missing(url: str) -> None:
         admin.dispose()
 
 
-def migrate(settings: Settings, url: str) -> None:
+def make_alembic_config(settings: Settings, url: str) -> Config:
     config = Config(str(settings.project_root / "alembic.ini"))
     config.attributes["database_url"] = url
     config.attributes["configure_logger"] = False
-    command.upgrade(config, "head")
+    return config
+
+
+def migrate(settings: Settings, url: str) -> None:
+    command.upgrade(make_alembic_config(settings, url), "head")
 
 
 @pytest.fixture(scope="session")
@@ -84,6 +88,13 @@ def db_engine(request: pytest.FixtureRequest) -> Iterator[Engine]:
     engine = make_engine(url)
     yield engine
     engine.dispose()
+
+
+@pytest.fixture
+def alembic_config(db_engine: Engine) -> Config:
+    """Alembic config pointed at the test database, for tests that run migrations themselves."""
+    url = db_engine.url.render_as_string(hide_password=False)
+    return make_alembic_config(load_settings(), url)
 
 
 @pytest.fixture

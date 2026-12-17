@@ -1,7 +1,9 @@
-"""Settings (from `.env` and the environment) and the company watchlist.
+"""Settings (from `.env` and the environment) and the seed company watchlist.
 
-Data files under `config/`, `profile/`, `prompts/` etc. are always located through
-the paths on `Settings`, so commands work from any directory.
+`config/companies.yaml` is the hand-curated **seed / pinned** list. After import (S2.5),
+the DB `companies` table is the runtime source of truth. Data files under `config/`,
+`profile/`, `prompts/` etc. are always located through the paths on `Settings`, so
+commands work from any directory.
 """
 
 import os
@@ -63,7 +65,6 @@ class Settings(BaseSettings):
 
     embedding_model: str | None = None
     max_daily_cost_usd: float = Field(default=1.0, ge=0)
-    backfill_days: int = Field(default=14, ge=0)
 
     digest_channel: Literal["email", "webhook"] = "email"
     digest_to: str | None = None
@@ -153,6 +154,8 @@ def get_settings() -> Settings:
 
 
 class Company(BaseModel):
+    """One entry in the seed / pinned YAML list (`config/companies.yaml`)."""
+
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1)
@@ -160,10 +163,11 @@ class Company(BaseModel):
     ats_slug: str = Field(min_length=1)
     careers_url: str = Field(min_length=1)
     notes: str | None = None
+    priority: int | None = None
 
 
 def load_companies(path: Path) -> list[Company]:
-    """Load and validate the watchlist YAML (a top-level `companies:` list)."""
+    """Load and validate the seed / pinned watchlist YAML (a top-level `companies:` list)."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
