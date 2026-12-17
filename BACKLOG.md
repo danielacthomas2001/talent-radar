@@ -1,4 +1,4 @@
-# JobScout: Backlog (Epics & Stories)
+# Talent Radar: Backlog (Epics & Stories)
 
 Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonnet) can finish it reliably in one session: it touches a few files, has clear inputs and outputs, and comes with its own tests.
 
@@ -85,14 +85,14 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Acceptance criteria**
 - [ ] `make install && make lint && make test` succeed on a fresh clone
 - [ ] Includes one passing placeholder test
-- [ ] Folder structure matches the plan (all Python under `src/jobscout/`)
+- [ ] Folder structure matches the plan (all Python under `src/talent_radar/`)
 - [ ] `git check-ignore profile/experience_bank.yaml` confirms the real profile is ignored
 **Out of scope:** Database, CLI commands, any business logic.
 
 ### S0.2: Settings & config loading · 2 pts · Agent · depends on S0.1
 **What this is:** One place where the app reads its settings (API keys, database URL, notification settings) and the company watchlist.
 **Scope**
-- `src/jobscout/config.py` using `pydantic-settings`, reading `.env`. (Not `config/settings.py`: Python outside the package can't be imported cleanly once installed.)
+- `src/talent_radar/config.py` using `pydantic-settings`, reading `.env`. (Not `config/settings.py`: Python outside the package can't be imported cleanly once installed.)
 - Fields:
   - `DATABASE_URL`, `TEST_DATABASE_URL`
   - `PROJECT_ROOT` (default: the directory containing `pyproject.toml`), plus derived paths for `config/`, `profile/`, `prompts/`, `output/`, `evals/`
@@ -127,13 +127,13 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Out of scope:** Application tables (E1).
 
 ### S0.4: CLI skeleton & logging · 1 pt · Agent · depends on S0.2
-**What this is:** The `jobscout` command you'll run in the terminal, with placeholder subcommands, plus consistent structured logs.
+**What this is:** The `talent-radar` command you'll run in the terminal, with placeholder subcommands, plus consistent structured logs.
 **Scope**
 - `cli.py` with Typer: stub commands `ingest`, `score`, `digest`, `run`, `shortlist`, `tailor`, `review`, `mark-applied`, `label`, `eval`, `stats` (each prints "not implemented").
 - Structured JSON logging setup (stdlib logging or `structlog`) with a `--verbose` flag.
-- Console entry point `jobscout` in `pyproject.toml`.
+- Console entry point `talent-radar` in `pyproject.toml`.
 **Acceptance criteria**
-- [ ] `jobscout --help` lists all commands
+- [ ] `talent-radar --help` lists all commands
 - [ ] Log lines are JSON with timestamp, level, message, and a `stage` field when provided
 **Out of scope:** Real command logic.
 
@@ -222,7 +222,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Out of scope:** Other sources.
 
 ### S2.5: Ingest command · 3 pts · Agent · depends on S2.2–S2.4
-**What this is:** The `jobscout ingest` command that goes through your watchlist, collects jobs from each board, removes exact duplicates and saves new ones.
+**What this is:** The `talent-radar ingest` command that goes through your watchlist, collects jobs from each board, removes exact duplicates and saves new ones.
 **Scope**
 - For each company in `companies.yaml`, pick the matching adapter, fetch, normalize, and compute `dedupe_key` (normalized company + title + location) and `description_hash`.
 - Upsert jobs following PROJECT_PLAN.md §8 [1]–[2]: new ones get status `new`; `first_seen_at` only on first insert; `last_seen_at` on every sighting; a changed `description_hash` updates the description without changing status.
@@ -241,7 +241,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Scope** (PROJECT_PLAN.md §8 [1])
 - After a company's fetch **succeeds**, its active jobs that weren't in the response get `is_active = false`. A failed fetch changes nothing. A job that reappears becomes active again.
 - On a company's first ingest, jobs posted more than `BACKFILL_DAYS` ago, or with no posting date, are stored as `filtered_out` with reason `backfill`.
-- `jobscout ingest --no-backfill` disables this for one run.
+- `talent-radar ingest --no-backfill` disables this for one run.
 **Acceptance criteria**
 - [ ] Tests: a job removed from the fixture becomes inactive; a failed fetch leaves all jobs active; a reappearing job becomes active again
 - [ ] Tests: first ingest of a company backfills old jobs; a later ingest of the same company doesn't
@@ -250,7 +250,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S2.7: ATS detector helper · 2 pts · Agent · depends on S2.1
 **What this is:** A small tool where you paste a company's careers page URL and it tells you which ATS they use and the slug to add to your watchlist.
 **Scope**
-- `jobscout detect-ats <url>`: check the URL and page links for Greenhouse/Lever/Ashby patterns; if found, confirm by calling that board's API.
+- `talent-radar detect-ats <url>`: check the URL and page links for Greenhouse/Lever/Ashby patterns; if found, confirm by calling that board's API.
 - Output a ready-to-paste YAML snippet.
 **Acceptance criteria**
 - [ ] Unit tests for URL-pattern detection using sample HTML
@@ -262,7 +262,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Scope:** Use `detect-ats` on companies you're interested in (AI startups in NYC, YC companies, the forward deployed engineering employers from your search) and add them to `companies.yaml`.
 **Acceptance criteria**
 - [ ] At least 15 companies, spread across the three ATS types
-- [ ] `jobscout ingest` pulls jobs from all of them
+- [ ] `talent-radar ingest` pulls jobs from all of them
 
 ---
 
@@ -353,10 +353,10 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S5.1: Experience bank schema & loader · 2 pts · Agent · depends on S0.2
 **What this is:** The file of everything true about your background, in a strict format. It's the only source the AI can draw facts from.
 **Scope**
-- `src/jobscout/profile.py`: Pydantic schema for the experience bank (see PROJECT_PLAN.md §7): person, preferences (including `title_include`, `title_exclude`, `exclude_phrases`, `max_years_required`), experience (with facts), projects, education, skills (each with an ID).
+- `src/talent_radar/profile.py`: Pydantic schema for the experience bank (see PROJECT_PLAN.md §7): person, preferences (including `title_include`, `title_exclude`, `exclude_phrases`, `max_years_required`), experience (with facts), projects, education, skills (each with an ID).
 - Validator: every fact and skill ID is unique and follows the `section.slug` pattern; dates in a consistent format.
 - Loads from `PROFILE_PATH`; if the real file is missing, the error says to copy the example file.
-- `jobscout profile check` prints a summary and any errors.
+- `talent-radar profile check` prints a summary and any errors.
 - `profile/experience_bank.example.yaml` (committed): fictional person, 2 experiences, a few facts, projects and skills. All tests use this file.
 **Acceptance criteria**
 - [ ] Duplicate IDs and malformed entries produce clear errors
@@ -368,7 +368,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **What this is:** Writing down your real experience, one fact per entry. This step has the biggest effect on output quality.
 **Scope:** Copy `experience_bank.example.yaml` to `experience_bank.yaml` (git-ignored). Transfer every resume bullet, then add extra true details you've left off for space (tools used, team size, what you owned versus helped with, the Altic response-time fix, Norma, client check-ins, tutoring). Use precise verbs: say "built" when you built it and "joined" when you joined something.
 **Acceptance criteria**
-- [ ] `jobscout profile check` passes
+- [ ] `talent-radar profile check` passes
 - [ ] At least 30 facts; skills listed with IDs; preferences filled in (locations, minimum salary, title keywords, exclusions)
 
 ### S5.3: Hard filters · 2 pts · Agent · depends on S5.1, S1.3
@@ -379,14 +379,14 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - Each rule returns pass or fail with a reason; failing jobs move to `filtered_out` with the rule name and reason in `status_reason`.
 - Rules are plain functions in a list, so they're easy to add to.
 - After filtering, group passing jobs with the same company and normalized title: one stays `new`, the others become `duplicate` of it, so a role posted in 5 locations is scored once (PROJECT_PLAN.md §8 [2]).
-- `jobscout score --refilter` moves `filtered_out` jobs (except `backfill`) back to `new` and re-runs the filters.
+- `talent-radar score --refilter` moves `filtered_out` jobs (except `backfill`) back to `new` and re-runs the filters.
 **Acceptance criteria**
 - [ ] Unit tests for every rule, including tricky cases:
   - title: "Senior Account Executive" fails; "Software Engineer, AI Platform" passes; "Staff Engineer" fails
   - location: "Remote (US)" and "NYC or Remote" pass; "on-site Princeton" fails for a NYC-only preference
   - years: "8+ years" fails; "3–5 years" and "5+ years preferred, or equivalent" pass to the LLM
 - [ ] A role posted in 3 passing locations leaves one `new` job and two `duplicate`s pointing to it
-- [ ] `jobscout score --dry-run` shows how many jobs each rule would filter
+- [ ] `talent-radar score --dry-run` shows how many jobs each rule would filter
 **Out of scope:** LLM scoring.
 
 ### S5.4: Fit assessment · 3 pts · Agent · depends on S5.3, S3.1, S3.2, S3.4
@@ -399,7 +399,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
   - on `LLMOutputError`, move the job to `errored` with the error in `status_reason` and continue
   - on `BudgetExceeded`, stop cleanly, leave remaining jobs in `new`, and record it in the run
 - Post-check: drop any match citing a fact ID that doesn't exist, and log a warning.
-- `jobscout score [--limit N] [--max-cost USD] [--rescore] [--retry-errored]`.
+- `talent-radar score [--limit N] [--max-cost USD] [--rescore] [--retry-errored]`.
 **Acceptance criteria**
 - [ ] FakeLLM tests cover: a normal run, an invalid fact ID, an LLM failure (job `errored`, run continues), and the budget being hit mid-run
 - [ ] Already-scored jobs are skipped unless `--rescore`; `--retry-errored` moves `errored` jobs back to `new` first
@@ -429,7 +429,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Scope**
 - `notify/email.py` (SMTP) and `notify/webhook.py`; choose via `DIGEST_CHANNEL`.
 - The recipient is a single fixed setting (`DIGEST_TO`), never taken from job data.
-- `jobscout digest [--preview]` prints instead of sending.
+- `talent-radar digest [--preview]` prints instead of sending.
 **Acceptance criteria**
 - [ ] Mocked tests for both channels
 - [ ] A test confirms the only recipient is `DIGEST_TO`
@@ -437,7 +437,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 
 ### S6.3: Shortlist command · 1 pt · Agent · depends on S1.3
 **What this is:** How you tell the system "I'm interested in this job".
-**Scope:** `jobscout shortlist <job_id> [--note "..."]` → status `shortlisted`. `jobscout jobs list [--status ...]` shows a table.
+**Scope:** `talent-radar shortlist <job_id> [--note "..."]` → status `shortlisted`. `talent-radar jobs list [--status ...]` shows a table.
 **Acceptance criteria**
 - [ ] Invalid transitions show a friendly message
 - [ ] The list command supports filtering by status and minimum score
@@ -446,7 +446,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S6.4: Daily run & scheduling · 2 pts · Agent · depends on S2.5, S5.4, S6.2
 **What this is:** One command that runs everything in order, plus instructions for running it automatically every morning.
 **Scope**
-- `jobscout run`: ingest → filters → score → digest, each stage wrapped so one failure doesn't stop the others; one `runs` summary.
+- `talent-radar run`: ingest → filters → score → digest, each stage wrapped so one failure doesn't stop the others; one `runs` summary.
 - `--max-cost` passes through to the client's budget limit (S3.4) for this run. If scoring hits the limit, the digest is still built and sent.
 - Docs for scheduling with local cron or launchd (and a note on why GitHub Actions needs a hosted database).
 **Acceptance criteria**
@@ -466,7 +466,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S7.1: Labeling command · 2 pts · Agent · depends on S5.4
 **What this is:** A quick terminal tool that shows you jobs one at a time so you can mark apply / maybe / skip.
 **Scope**
-- `jobscout label [--n 50]`: shows title, company, location, short description (the AI score hidden by default to avoid bias); keys a/m/s, plus n for a note, q to quit and resume later.
+- `talent-radar label [--n 50]`: shows title, company, location, short description (the AI score hidden by default to avoid bias); keys a/m/s, plus n for a note, q to quit and resume later.
 - Sampling: about 80% from scored jobs and 20% from `filtered_out` jobs (excluding `backfill`), in random order, with `sampled_from` recorded. Where a filtered job came from isn't shown while labeling.
 - Each new label is assigned to `dev` (~70%) or `holdout` (~30%) once, deterministically (e.g. by hashing the job ID), and never changes.
 - Stores answers in `labels` and exports to `evals/labels.csv` (git-ignored).
@@ -483,7 +483,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S7.3: Fit eval runner · 2 pts · Agent · depends on S7.1
 **What this is:** Compares the AI's decisions with yours and reports how often they agree.
 **Scope**
-- `jobscout eval fit [--prompt-version N] [--split dev|holdout]` (default `dev`): re-score labeled jobs (or use stored assessments), compute agreement, precision and recall for "apply", and a confusion matrix.
+- `talent-radar eval fit [--prompt-version N] [--split dev|holdout]` (default `dev`): re-score labeled jobs (or use stored assessments), compute agreement, precision and recall for "apply", and a confusion matrix.
 - Filter miss rate: the share of `filtered_out`-sampled jobs I labeled apply or maybe.
 - Report sample sizes and 95% Wilson intervals next to every rate.
 - Save results to `evals/results/fit_<date>_v<N>_<split>.json` and print a table. Only aggregate numbers go in results files, never job text or my notes.
@@ -516,7 +516,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - Jinja HTML template styled like your current resume, rendered to PDF with WeasyPrint.
 - Keep it ATS-friendly: single column, real selectable text, standard section headings, no text inside images.
 - A one-page check: warn if the output goes over one page.
-- `jobscout render-base` writes `output/base_resume.pdf`.
+- `talent-radar render-base` writes `output/base_resume.pdf`.
 - README setup note: WeasyPrint needs Pango on macOS (`brew install pango`) and the matching packages on Linux/CI.
 **Acceptance criteria**
 - [ ] The rendered base resume is one page and visually close to your current one
@@ -529,7 +529,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - `prompts/tailor_v1.md`: job description + assessment + all facts and skills with IDs. Rules: rephrase only, keep the original meaning, never add numbers, scope, ownership, timing or frequency, cite `source_ids` for every summary sentence and bullet, and choose skills only by ID.
 - `pipeline/tailor.py` uses the `tailor` stage model → `TailoredResume` saved as a `drafts` row (`type=resume`, status `draft`); job moves to `draft_ready` only after verification (S8.5).
 - Only active, `shortlisted` jobs can be tailored.
-- `jobscout tailor <job_id>`.
+- `talent-radar tailor <job_id>`.
 **Acceptance criteria**
 - [ ] FakeLLM test: output assembles with headers and skill names from the bank, not from the LLM
 - [ ] Summary sentences or bullets with missing or empty `source_ids` are rejected before saving
@@ -573,7 +573,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Scope**
 - Case schema for `evals/fabrication_cases.yaml`: sentence, source facts, label (faithful / fabricated), error type (number, timing, ownership, scope, interaction, invented tool), `author` (daniel | agent), `reviewed` (bool).
 - A seed file with **only 6 cases** (one per error type) to test the runner; mark them `author: agent, reviewed: false`.
-- `jobscout eval fabrication`: catch rate by error type and false-positive rate, run through the full verifier (rule check + LLM check). Unreviewed cases are excluded from reported numbers. Results saved like S7.3.
+- `talent-radar eval fabrication`: catch rate by error type and false-positive rate, run through the full verifier (rule check + LLM check). Unreviewed cases are excluded from reported numbers. Results saved like S7.3.
 **Acceptance criteria**
 - [ ] Runs end to end on the seed file with FakeLLM; results table printed and saved
 - [ ] Unreviewed cases are counted separately and left out of the headline numbers (tested)
@@ -588,7 +588,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 - Tailor 5 real shortlisted jobs, read every sentence against its sources, and record anything the verifier missed in `evals/results/audit_<date>.md`.
 **Acceptance criteria**
 - [ ] 30+ reviewed cases, at least 4 per error type, at least 10 faithful
-- [ ] `jobscout eval fabrication` results saved; audit file written
+- [ ] `talent-radar eval fabrication` results saved; audit file written
 
 ---
 
@@ -600,7 +600,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Scope**
 - `pipeline/diff.py::diff_resume(base, tailored)`: summary sentences and bullets that were added, removed, reordered or reworded. A reworded item is matched to its base version by shared `source_ids`. Skills added and removed.
 - Render with `rich` (reworded items show old and new text one above the other).
-- `jobscout draft show <job_id>` prints the diff and the verifier report.
+- `talent-radar draft show <job_id>` prints the diff and the verifier report.
 **Acceptance criteria**
 - [ ] Table-driven tests for added, removed, reordered and reworded items, and skill changes
 - [ ] An identical draft reports "no changes"
@@ -609,7 +609,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S9.2: Review command · 3 pts · Agent · depends on S9.1, S8.2
 **What this is:** A terminal screen that shows a draft next to the job and asks for your decision.
 **Scope**
-- `jobscout review [job_id]`: shows job summary, score and red flags, then the diff from S9.1, then the verifier report. Only active jobs in `draft_ready` appear.
+- `talent-radar review [job_id]`: shows job summary, score and red flags, then the diff from S9.1, then the verifier report. Only active jobs in `draft_ready` appear.
 - Actions:
   - **approve**
   - **reject** (with reason): draft `rejected` with `rejection_reason`, job back to `shortlisted`
@@ -624,7 +624,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 
 ### S9.3: Mark applied & application record · 1 pt · Agent · depends on S9.2
 **What this is:** After you submit an application yourself, you record it so follow-ups can be tracked.
-**Scope:** `jobscout mark-applied <job_id> [--channel ... --contact ... --note ...]` → `applications` row, status `applied`, `next_follow_up_at` = 5 business days later.
+**Scope:** `talent-radar mark-applied <job_id> [--channel ... --contact ... --note ...]` → `applications` row, status `applied`, `next_follow_up_at` = 5 business days later.
 **Acceptance criteria**
 - [ ] Follow-up date skips weekends (tested)
 **Out of scope:** Reminders (E12).
@@ -647,7 +647,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 
 ### S10.1: Stats command · 2 pts · Agent · depends on S6.4
 **What this is:** A quick report on how the system is doing: cost, volume and where good jobs come from.
-**Scope:** `jobscout stats [--days 30]`: LLM cost per day and per stage, jobs per source, apply-rate by source, error rate, average score.
+**Scope:** `talent-radar stats [--days 30]`: LLM cost per day and per stage, jobs per source, apply-rate by source, error rate, average score.
 **Acceptance criteria**
 - [ ] Tested on seeded data; prints readable tables
 **Out of scope:** Charts.
@@ -692,14 +692,14 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 ### S11.3: Duplicate-detection eval · 2 pts · Agent · depends on S11.2
 **Scope:** 40+ labeled pairs (duplicate / not); precision and recall across thresholds; recommended threshold saved to results.
 **Acceptance criteria**
-- [ ] `jobscout eval dedupe` prints a threshold table
+- [ ] `talent-radar eval dedupe` prints a threshold table
 
 ## E12: Gmail (read-only) & follow-up tracking
 **Goal:** Catch jobs from alert emails, notice replies, and remind you when follow-ups are due.
 
 ### S12.1: Gmail read-only connection · 2 pts · Agent + Daniel · depends on S0.2
-**What this is:** Lets JobScout *read* (never send) specific emails in your inbox.
-**Scope:** Google OAuth with the `gmail.readonly` scope only; token stored locally and git-ignored; `jobscout gmail auth` and `gmail test`. Daniel creates the Google Cloud OAuth client.
+**What this is:** Lets Talent Radar *read* (never send) specific emails in your inbox.
+**Scope:** Google OAuth with the `gmail.readonly` scope only; token stored locally and git-ignored; `talent-radar gmail auth` and `gmail test`. Daniel creates the Google Cloud OAuth client.
 **Acceptance criteria**
 - [ ] A test asserts the requested scope is exactly `gmail.readonly`
 **Out of scope:** Sending mail.
@@ -716,7 +716,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Scope:** Match incoming emails to `applications` by contact email or domain, company name and thread; update `last_contact_at` and status `replied`; flag uncertain matches for you to confirm.
 **Acceptance criteria**
 - [ ] Tests for a confident match, an uncertain match, and no match
-**Out of scope:** LinkedIn messages (not accessible; you log those manually with `jobscout contact log`).
+**Out of scope:** LinkedIn messages (not accessible; you log those manually with `talent-radar contact log`).
 
 ### S12.4: Follow-up reminders · 2 pts · Agent · depends on S12.3
 **What this is:** The digest lists applications that have gone quiet for 5–7 business days, with a draft nudge for you to send yourself.
@@ -735,7 +735,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 **Out of scope:** Finding contacts automatically or sending anything.
 
 ### S13.2: Contact log · 2 pts · Agent · depends on S9.3
-**Scope:** `jobscout contact log <job_id> --name --channel --note` for LinkedIn conversations the system can't see; feeds follow-up reminders.
+**Scope:** `talent-radar contact log <job_id> --name --channel --note` for LinkedIn conversations the system can't see; feeds follow-up reminders.
 **Acceptance criteria**
 - [ ] Logged contacts appear in follow-up calculations
 
@@ -765,7 +765,7 @@ Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → E4 → E8 → 
 
 ## E15: MCP server
 ### S15.1: Read-only MCP tools · 2 pts · Agent · depends on E9
-**What this is:** Lets you ask Claude or Cursor things like "what are today's best matches?" using JobScout as a tool.
+**What this is:** Lets you ask Claude or Cursor things like "what are today's best matches?" using Talent Radar as a tool.
 **Scope:** MCP server exposing `search_jobs`, `get_job`, `get_assessment`, `get_draft`, `get_stats`.
 **Acceptance criteria**
 - [ ] Works from Claude Desktop or Cursor with documented config

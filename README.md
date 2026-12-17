@@ -1,4 +1,4 @@
-# JobScout
+# Talent Radar
 
 A personal job-search agent: it collects postings from public job boards, scores them against my experience, and drafts tailored resumes where every sentence traces back to a real fact. Nothing is ever submitted or sent automatically.
 
@@ -16,11 +16,11 @@ make db-migrate  # apply migrations to DATABASE_URL
 make test
 ```
 
-The default `.env.example` URLs match `docker-compose.yml` (user, password and database `jobscout`, on `localhost:5432`). If port 5432 is taken, start the database with `POSTGRES_PORT=5433 make db-up` and change the port in both URLs in `.env`.
+The default `.env.example` URLs match `docker-compose.yml` (user, password and database `talent_radar`, on `localhost:5432`). If port 5432 is taken, start the database with `POSTGRES_PORT=5433 make db-up` and change the port in both URLs in `.env`.
 
 ### Test database
 
-Tests marked `db` use a separate database, `TEST_DATABASE_URL` (default `jobscout_test`). The test run creates it if needed and migrates it once per session. Each test runs inside a transaction that is rolled back afterwards, even if the code under test calls `commit()`. If `TEST_DATABASE_URL` isn't set, `db` tests are skipped (or fail, with `pytest --require-db`); if it's set but the database is down, they fail.
+Tests marked `db` use a separate database, `TEST_DATABASE_URL` (default `talent_radar_test`). The test run creates it if needed and migrates it once per session. Each test runs inside a transaction that is rolled back afterwards, even if the code under test calls `commit()`. If `TEST_DATABASE_URL` isn't set, `db` tests are skipped (or fail, with `pytest --require-db`); if it's set but the database is down, they fail.
 
 ### CI
 
@@ -28,7 +28,7 @@ Tests marked `db` use a separate database, `TEST_DATABASE_URL` (default `jobscou
 
 ### Migrations
 
-Alembic migrations live in `src/jobscout/db/migrations/`. Create one with `uv run alembic revision -m "describe change"`; it reads the database URL from settings, never from `alembic.ini`.
+Alembic migrations live in `src/talent_radar/db/migrations/`. Create one with `uv run alembic revision -m "describe change"`; it reads the database URL from settings, never from `alembic.ini`.
 
 ## Configuration
 
@@ -47,6 +47,6 @@ The company watchlist lives in `config/companies.yaml`: each entry has `name`, `
 | `make db-up` / `make db-down` | Start / stop the Postgres container (data is kept in a named volume) |
 | `make db-migrate` | Apply Alembic migrations to `DATABASE_URL` |
 
-The app itself runs as `uv run jobscout <command>` (or `jobscout` with `.venv` activated); `jobscout --help` lists the commands, most of which are placeholders for now. `--verbose` / `-v` turns on debug logs. Logs are JSON lines on stderr, with a `stage` field when a pipeline stage logs.
+The app itself runs as `uv run talent-radar <command>` (or `talent-radar` with `.venv` activated); `talent-radar --help` lists the commands, most of which are placeholders for now. `--verbose` / `-v` turns on debug logs. Logs are JSON lines on stderr, with a `stage` field when a pipeline stage logs.
 
 Tests marked `live` (real network or LLM calls) are skipped by default. Run them with `uv run pytest --run-live`.

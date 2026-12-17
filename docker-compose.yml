@@ -1,16 +1,18 @@
+name: talent-radar
+
 services:
   db:
     image: pgvector/pgvector:pg17
     environment:
-      POSTGRES_USER: jobscout
-      POSTGRES_PASSWORD: jobscout
-      POSTGRES_DB: jobscout
+      POSTGRES_USER: talent_radar
+      POSTGRES_PASSWORD: talent_radar
+      POSTGRES_DB: talent_radar
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U jobscout -d jobscout"]
+      test: ["CMD-SHELL", "pg_isready -U talent_radar -d talent_radar"]
       interval: 2s
       timeout: 5s
       retries: 15

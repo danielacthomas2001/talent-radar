@@ -5,7 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from jobscout.logging import configure_logging
+from talent_radar.logging import configure_logging
 
 
 @pytest.fixture
@@ -23,19 +23,19 @@ def lines(buffer: io.StringIO) -> list[dict]:
 
 def test_log_line_is_json_with_core_fields(stream: io.StringIO) -> None:
     configure_logging(stream=stream)
-    logging.getLogger("jobscout.test").info("hello %s", "world")
+    logging.getLogger("talent_radar.test").info("hello %s", "world")
 
     (entry,) = lines(stream)
     assert entry["message"] == "hello world"
     assert entry["level"] == "INFO"
-    assert entry["logger"] == "jobscout.test"
+    assert entry["logger"] == "talent_radar.test"
     assert "T" in entry["timestamp"] and entry["timestamp"].endswith("+00:00")
     assert "stage" not in entry
 
 
 def test_stage_and_extra_fields_are_included(stream: io.StringIO) -> None:
     configure_logging(stream=stream)
-    logging.getLogger("jobscout.test").info("fetched", extra={"stage": "ingest", "count": 3})
+    logging.getLogger("talent_radar.test").info("fetched", extra={"stage": "ingest", "count": 3})
 
     (entry,) = lines(stream)
     assert entry["stage"] == "ingest"
@@ -43,7 +43,7 @@ def test_stage_and_extra_fields_are_included(stream: io.StringIO) -> None:
 
 
 def test_debug_only_when_verbose(stream: io.StringIO) -> None:
-    log = logging.getLogger("jobscout.test")
+    log = logging.getLogger("talent_radar.test")
 
     configure_logging(stream=stream)
     log.debug("hidden")
@@ -58,7 +58,7 @@ def test_exception_is_included(stream: io.StringIO) -> None:
     try:
         raise ValueError("boom")
     except ValueError:
-        logging.getLogger("jobscout.test").exception("failed", extra={"stage": "score"})
+        logging.getLogger("talent_radar.test").exception("failed", extra={"stage": "score"})
 
     (entry,) = lines(stream)
     assert entry["level"] == "ERROR"
@@ -68,7 +68,7 @@ def test_exception_is_included(stream: io.StringIO) -> None:
 
 def test_non_json_values_are_stringified(stream: io.StringIO) -> None:
     configure_logging(stream=stream)
-    logging.getLogger("jobscout.test").info("odd", extra={"value": object()})
+    logging.getLogger("talent_radar.test").info("odd", extra={"value": object()})
 
     (entry,) = lines(stream)
     assert entry["value"].startswith("<object object")

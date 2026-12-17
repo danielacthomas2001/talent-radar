@@ -6,8 +6,8 @@ from alembic.config import Config
 from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.orm import Session
 
-from jobscout.config import ConfigError, Settings, load_settings
-from jobscout.db.session import make_engine
+from talent_radar.config import ConfigError, Settings, load_settings
+from talent_radar.db.session import make_engine
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

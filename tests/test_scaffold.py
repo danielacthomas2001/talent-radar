@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-import jobscout
+import talent_radar
 
 CONFTEST = Path(__file__).parent / "conftest.py"
 
@@ -16,7 +16,7 @@ def test_live():
 
 
 def test_package_imports() -> None:
-    assert jobscout.__name__ == "jobscout"
+    assert talent_radar.__name__ == "talent_radar"
 
 
 def test_live_tests_skipped_by_default(pytester: pytest.Pytester) -> None:

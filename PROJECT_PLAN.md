@@ -1,4 +1,4 @@
-# JobScout: Project Plan
+# Talent Radar: Project Plan
 
 > **For the coding agent:** This is the plan for a personal job-search agent. Read the whole document and `AGENTS.md` before writing any code. Work on **one story from `BACKLOG.md` per session** and stop when it's done. Follow the **Hard rules** section with no exceptions.
 
@@ -6,7 +6,7 @@
 
 ## 1. What we're building
 
-JobScout is a personal AI agent that:
+Talent Radar is a personal AI agent that:
 
 1. **Collects** new job postings from sources with official access (applicant tracking system job boards, Hacker News "Who's Hiring", job-alert emails).
 2. **Filters and scores** each job against my background, returning a structured, explained assessment.
@@ -98,8 +98,8 @@ Allowed transitions (this table is the source of truth; `db/repository.py` copie
 | `new` | `duplicate` | Same job already exists (`canonical_job_id` set) |
 | `new` | `scored` | Assessment stored |
 | `new` | `errored` | Assessment failed after retry (error stored in `status_reason`) |
-| `errored` | `new` | I retry (`jobscout score --retry-errored`) |
-| `filtered_out` | `new` | Filters changed and I re-run them (`jobscout score --refilter`) |
+| `errored` | `new` | I retry (`talent-radar score --retry-errored`) |
+| `filtered_out` | `new` | Filters changed and I re-run them (`talent-radar score --refilter`) |
 | `filtered_out` | `shortlisted` | I override the filter manually |
 | `scored` | `shortlisted` | I shortlist it |
 | `shortlisted` | `draft_ready` | Draft tailored and verified |
@@ -260,7 +260,7 @@ For each generated sentence (summary sentences and bullets):
 3. A sentence that fails is either regenerated (one retry) or dropped, and every result goes into `verifier_report`.
 
 ### [8] Approval queue
-v1: a CLI (`jobscout review`) that shows the job, the score, how the draft differs from my base resume, the verifier report, and approve / reject / edit options. On approval: render the PDF to `output/`, print the application URL, and set status to `approved`. I mark `applied` myself.
+v1: a CLI (`talent-radar review`) that shows the job, the score, how the draft differs from my base resume, the verifier report, and approve / reject / edit options. On approval: render the PDF to `output/`, print the application URL, and set status to `approved`. I mark `applied` myself.
 
 If I edit a draft by hand and a sentence fails the rule check, I can either add the missing fact to the experience bank and re-check, or force-approve it with an explicit override. Overrides are recorded in `drafts.overrides` with my reason.
 v2: the same flow in a small FastAPI + HTML (or React) page.
@@ -283,7 +283,7 @@ v2: the same flow in a small FastAPI + HTML (or React) page.
 ## 10. Observability
 
 - Log every LLM call to `llm_calls`: stage, model, prompt_version, tokens in/out, cached tokens, latency, cost, success.
-- One `runs` row per pipeline run. A `jobscout stats` command shows cost per day, jobs per source, and error rate.
+- One `runs` row per pipeline run. A `talent-radar stats` command shows cost per day, jobs per source, and error rate.
 - Structured logging (JSON) throughout.
 
 ---
@@ -291,7 +291,7 @@ v2: the same flow in a small FastAPI + HTML (or React) page.
 ## 11. Repo structure
 
 ```
-jobscout/
+talent-radar/
 ├── README.md
 ├── AGENTS.md                   # rules every coding-agent session follows
 ├── PROJECT_PLAN.md
@@ -311,7 +311,7 @@ jobscout/
 │   ├── hn_extract_v1.md
 │   ├── tailor_v1.md
 │   └── verify_v1.md
-├── src/jobscout/
+├── src/talent_radar/
 │   ├── config.py               # pydantic-settings; resolves PROJECT_ROOT and data paths
 │   ├── cli.py                  # typer: ingest, score, digest, tailor, review, stats, eval
 │   ├── logging.py
@@ -326,7 +326,7 @@ jobscout/
 └── tests/ (fakes.py, fixtures/, ...)
 ```
 
-All Python lives under `src/jobscout/`. Code never imports from `config/`, `profile/` or `prompts/`; it reads those files through paths resolved in `config.py`, so commands work from any directory.
+All Python lives under `src/talent_radar/`. Code never imports from `config/`, `profile/` or `prompts/`; it reads those files through paths resolved in `config.py`, so commands work from any directory.
 
 ---
 
@@ -349,11 +349,11 @@ All Python lives under `src/jobscout/`. Code never imports from `config/`, `prof
 
 **M0: Setup (half a day)**
 - Repo structure, `pyproject.toml`, ruff, pytest, Docker Compose with Postgres + pgvector, Alembic, settings loaded from `.env`, CLI skeleton.
-- ✅ `docker compose up` and `jobscout --help` work, and an empty test suite passes.
+- ✅ `docker compose up` and `talent-radar --help` work, and an empty test suite passes.
 
 **M1: Ingestion (weekend 1)**
 - Greenhouse, Lever and Ashby adapters. `companies.yaml` with 15–25 companies to start. Normalization, exact-duplicate removal, closed-posting detection, backfill handling, storage. (The HN adapter moves to M2.5.)
-- ✅ `jobscout ingest` pulls real jobs into the database, and a second run doesn't duplicate them. Adapters have tests using saved sample responses.
+- ✅ `talent-radar ingest` pulls real jobs into the database, and a second run doesn't duplicate them. Adapters have tests using saved sample responses.
 
 **M2: Filter, score, digest (weekend 1–2)**
 - Hard filters, `JobAssessment` with structured output, cost logging and the daily budget limit, daily digest (email or webhook), scheduled run.
@@ -367,14 +367,14 @@ All Python lives under `src/jobscout/`. Code never imports from `config/`, `prof
 **M3: Tailored resume, verifier, approval (weekend 2–3)**
 - Experience bank complete, tailoring with `source_ids`, rule-based and LLM verifier, PDF rendering, CLI review flow.
 - Fabrication eval with planted errors I've written or reviewed, plus a manual audit of 5 real tailored resumes.
-- ✅ `jobscout tailor <job_id>` → `jobscout review` produces a verified PDF I approve. Every generated sentence is traceable.
+- ✅ `talent-radar tailor <job_id>` → `talent-radar review` produces a verified PDF I approve. Every generated sentence is traceable.
 
 **🚀 Ship v1:** README with architecture diagram, eval results and screenshots; short write-up for the portfolio site.
 
 **M4: Embedding-based duplicate detection + source stats**
 **M5: Gmail (read-only) for alert-email ingestion and reply detection; follow-up reminders after 5–7 business days**
 **M6: Outreach drafts (verified the same way, never sent automatically) and a small web UI for the approval queue**
-**M7 (optional): Expose JobScout as an MCP server (search jobs, get assessment, get drafts) for use from Claude or Cursor**
+**M7 (optional): Expose Talent Radar as an MCP server (search jobs, get assessment, get drafts) for use from Claude or Cursor**
 
 ---
 

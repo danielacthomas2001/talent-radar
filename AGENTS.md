@@ -16,8 +16,8 @@ These apply to every session in this repo. `PROJECT_PLAN.md` describes what we'r
 - Tests use `profile/*.example.yaml`, never the real profile files.
 
 ## Code
-- All Python lives in `src/jobscout/`. Read data files (`config/`, `profile/`, `prompts/`) through paths from `jobscout.config`, never by importing them or using `sys.path` tricks.
-- Every LLM call goes through `jobscout.llm.client`. Prompts live in `prompts/`, not in Python strings.
+- All Python lives in `src/talent_radar/`. Read data files (`config/`, `profile/`, `prompts/`) through paths from `talent_radar.config`, never by importing them or using `sys.path` tricks.
+- Every LLM call goes through `talent_radar.llm.client`. Prompts live in `prompts/`, not in Python strings.
 - Use only the dependencies approved in `PROJECT_PLAN.md` (Hard rule 7). Ask before adding anything else.
 - Job status changes go through `transition_status()` and the transition table in `PROJECT_PLAN.md` §4.
 

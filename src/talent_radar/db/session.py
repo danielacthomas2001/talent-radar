@@ -7,7 +7,7 @@ from functools import lru_cache
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from jobscout.config import get_settings
+from talent_radar.config import get_settings
 
 
 def make_engine(url: str) -> Engine:

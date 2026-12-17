@@ -3,8 +3,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import create_engine, pool
 
-from jobscout.config import get_settings
-from jobscout.db.models import Base
+from talent_radar.config import get_settings
+from talent_radar.db.models import Base
 
 config = context.config
 

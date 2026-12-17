@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from jobscout.config import (
+from talent_radar.config import (
     ConfigError,
     Settings,
     find_project_root,
@@ -110,7 +110,7 @@ def test_find_project_root_from_nested_directory(tmp_path: Path) -> None:
     assert find_project_root(nested) == tmp_path
 
 
-@pytest.mark.parametrize("cwd", [REPO_ROOT / "src" / "jobscout", REPO_ROOT / "tests"])
+@pytest.mark.parametrize("cwd", [REPO_ROOT / "src" / "talent_radar", REPO_ROOT / "tests"])
 def test_paths_resolve_from_a_subdirectory(monkeypatch: pytest.MonkeyPatch, cwd: Path) -> None:
     monkeypatch.setenv("DATABASE_URL", DB_URL)
     monkeypatch.chdir(cwd)

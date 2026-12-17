@@ -4,7 +4,7 @@ from collections.abc import Iterator
 import pytest
 from typer.testing import CliRunner
 
-from jobscout.cli import app
+from talent_radar.cli import app
 
 COMMANDS = [
     "ingest",

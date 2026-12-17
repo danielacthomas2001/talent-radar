@@ -1,4 +1,4 @@
-# Company watchlist: which job boards `jobscout ingest` reads.
+# Company watchlist: which job boards `talent-radar ingest` reads.
 # Fields: name, ats_type (greenhouse | lever | ashby), ats_slug, careers_url, notes (optional).
 # The two entries below are examples; the real watchlist is built in S2.8.
 

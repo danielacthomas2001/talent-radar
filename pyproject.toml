@@ -1,5 +1,5 @@
 [project]
-name = "jobscout"
+name = "talent-radar"
 version = "0.1.0"
 description = "Personal job-search agent: collects, scores and drafts, with human approval at every step."
 readme = "README.md"
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-jobscout = "jobscout.cli:app"
+talent-radar = "talent_radar.cli:app"
 
 [dependency-groups]
 dev = [

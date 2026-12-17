@@ -1,11 +1,11 @@
-"""The `jobscout` command line."""
+"""The `talent-radar` command line."""
 
 import typer
 
-from jobscout.logging import configure_logging
+from talent_radar.logging import configure_logging
 
 app = typer.Typer(
-    help="JobScout: collect, score and draft job applications. Nothing is ever sent for you.",
+    help="Talent Radar: collect, score and draft job applications. Nothing is ever sent for you.",
     no_args_is_help=True,
 )
 
