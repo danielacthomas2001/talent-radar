@@ -76,9 +76,23 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     webhook_url: SecretStr | None = None
 
+    # Optional HTTP knobs for source adapters (S2.1). Cache is off unless a directory is set.
+    http_timeout_seconds: float = Field(default=30.0, gt=0)
+    http_min_host_delay_seconds: float = Field(default=1.0, ge=0)
+    http_cache_dir: Path | None = None
+
     @property
     def config_dir(self) -> Path:
         return self.project_root / "config"
+
+    @property
+    def resolved_http_cache_dir(self) -> Path | None:
+        """Absolute HTTP cache directory, or None when caching is disabled."""
+        if self.http_cache_dir is None:
+            return None
+        if self.http_cache_dir.is_absolute():
+            return self.http_cache_dir
+        return self.project_root / self.http_cache_dir
 
     @property
     def profile_dir(self) -> Path:
