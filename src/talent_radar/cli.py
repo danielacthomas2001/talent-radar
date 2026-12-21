@@ -2,7 +2,11 @@
 
 import typer
 
+from talent_radar.config import get_settings
+from talent_radar.db.session import session_scope
 from talent_radar.logging import configure_logging
+from talent_radar.pipeline.ingest import IngestResult, run_ingest
+from talent_radar.sources.http import HttpClient
 
 app = typer.Typer(
     help="Talent Radar: collect, score and draft job applications. Nothing is ever sent for you.",
@@ -21,10 +25,65 @@ def _not_implemented() -> None:
     typer.echo("not implemented")
 
 
+def _print_ingest_summary(result: IngestResult) -> None:
+    rows = [
+        ("fetched", result.fetched),
+        ("new", result.new),
+        ("updated", result.updated),
+        ("duplicate", result.duplicate),
+        ("errors", result.errors),
+        ("companies polled", result.companies_polled),
+        ("companies failed", result.companies_failed),
+        ("first poll companies", result.first_poll_companies),
+        ("closed", result.closed),
+        ("reactivated", result.reactivated),
+    ]
+    typer.echo("ingest summary")
+    for label, value in rows:
+        typer.echo(f"  {label:<18} {value}")
+    if result.error_details:
+        typer.echo("errors")
+        for detail in result.error_details:
+            company = detail.get("company", "?")
+            typer.echo(f"  {company}: {detail.get('error', '')}")
+
+
+@app.command("detect-ats")
+def detect_ats_command(url: str) -> None:
+    """Detect Greenhouse, Lever, or Ashby from a careers or board URL."""
+    from talent_radar.sources.detect_ats import (
+        UNKNOWN_ATS_MESSAGE,
+        detect_ats,
+        format_yaml_snippets,
+    )
+
+    settings = get_settings()
+    with HttpClient(
+        timeout=settings.http_timeout_seconds,
+        min_host_delay_seconds=settings.http_min_host_delay_seconds,
+        cache_dir=settings.resolved_http_cache_dir,
+    ) as http:
+        matches = detect_ats(url, http)
+    if not matches:
+        typer.echo(UNKNOWN_ATS_MESSAGE)
+        return
+    typer.echo(format_yaml_snippets(matches))
+
+
 @app.command()
 def ingest() -> None:
     """Fetch new postings from the company watchlist."""
-    _not_implemented()
+    settings = get_settings()
+    with (
+        HttpClient(
+            timeout=settings.http_timeout_seconds,
+            min_host_delay_seconds=settings.http_min_host_delay_seconds,
+            cache_dir=settings.resolved_http_cache_dir,
+        ) as http,
+        session_scope() as session,
+    ):
+        result = run_ingest(session, companies_path=settings.companies_path, http=http)
+    _print_ingest_summary(result)
 
 
 @app.command()

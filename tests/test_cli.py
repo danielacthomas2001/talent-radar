@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 from talent_radar.cli import app
 
 COMMANDS = [
+    "detect-ats",
     "ingest",
     "score",
     "digest",
@@ -39,7 +40,10 @@ def test_help_lists_all_commands() -> None:
         assert command in result.output
 
 
-@pytest.mark.parametrize("command", COMMANDS)
+STUB_COMMANDS = [command for command in COMMANDS if command not in {"ingest", "detect-ats"}]
+
+
+@pytest.mark.parametrize("command", STUB_COMMANDS)
 def test_stub_commands_print_not_implemented(command: str) -> None:
     result = runner.invoke(app, [command])
 

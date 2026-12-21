@@ -49,4 +49,8 @@ Settings are read from `.env` in the project root (and the environment, which ta
 
 The app itself runs as `uv run talent-radar <command>` (or `talent-radar` with `.venv` activated); `talent-radar --help` lists the commands, most of which are placeholders for now. `--verbose` / `-v` turns on debug logs. Logs are JSON lines on stderr, with a `stage` field when a pipeline stage logs.
 
+Implemented commands:
+- `uv run talent-radar ingest` — import the seed watchlist and pull jobs from Greenhouse, Lever, and Ashby boards.
+- `uv run talent-radar detect-ats <url>` — detect a company's ATS from a careers or board URL and print a YAML snippet for `config/companies.yaml`. Prints `unknown / unsupported ATS` when no supported board is found.
+
 Tests marked `live` (real network or LLM calls) are skipped by default. Run them with `uv run pytest --run-live`.
