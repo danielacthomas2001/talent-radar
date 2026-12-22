@@ -115,6 +115,10 @@ class Settings(BaseSettings):
         return self.config_dir / "companies.yaml"
 
     @property
+    def llm_prices_path(self) -> Path:
+        return self.config_dir / "llm_prices.yaml"
+
+    @property
     def resolved_profile_path(self) -> Path:
         """`PROFILE_PATH`, with relative paths taken from the project root."""
         if self.profile_path.is_absolute():

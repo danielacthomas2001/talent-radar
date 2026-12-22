@@ -1,0 +1,43 @@
+# USD per 1,000,000 tokens. First-party Claude API list prices, checked 2026-12-22.
+# Source: https://platform.claude.com/docs/en/about-claude/pricing
+# `cached_input` is the cache-hit rate; S3.4 uses it when prompt caching is enabled.
+# Claude Haiku 5.5 charges more for prompts over 100,000 tokens; this table uses the
+# standard (≤100k) rates. Add a model here before setting it in .env.
+
+models:
+  claude-fable-5-2:
+    input: "8.00"
+    output: "40.00"
+    cached_input: "0.20"
+  claude-opus-5-6:
+    input: "4.00"
+    output: "20.00"
+    cached_input: "0.20"
+  claude-opus-5-5:
+    input: "4.00"
+    output: "20.00"
+    cached_input: "0.20"
+  claude-sonnet-5-6:
+    input: "2.00"
+    output: "10.00"
+    cached_input: "0.10"
+  claude-sonnet-5-5:
+    input: "2.00"
+    output: "10.00"
+    cached_input: "0.10"
+  claude-sonnet-5:
+    input: "2.00"
+    output: "10.00"
+    cached_input: "0.20"
+  claude-sonnet-4-6:
+    input: "3.00"
+    output: "15.00"
+    cached_input: "0.30"
+  claude-haiku-5-5:
+    input: "0.10"
+    output: "0.50"
+    cached_input: "0.01"
+  claude-haiku-4-5:
+    input: "1.00"
+    output: "5.00"
+    cached_input: "0.10"

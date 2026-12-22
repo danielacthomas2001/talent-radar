@@ -32,7 +32,7 @@ Alembic migrations live in `src/talent_radar/db/migrations/`. Create one with `u
 
 ## Configuration
 
-Settings are read from `.env` in the project root (and the environment, which takes precedence), so commands work from any subdirectory. Only `DATABASE_URL` is required; `.env.example` lists every setting. LLM models are set per stage (`LLM_MODEL_EXTRACT`, `_ASSESS`, `_TAILOR`, `_VERIFY`), each falling back to `LLM_MODEL_DEFAULT`.
+Settings are read from `.env` in the project root (and the environment, which takes precedence), so commands work from any subdirectory. Only `DATABASE_URL` is required; `.env.example` lists every setting. LLM models are set per stage (`LLM_MODEL_EXTRACT`, `_ASSESS`, `_TAILOR`, `_VERIFY`), each falling back to `LLM_MODEL_DEFAULT`. Every model ID must have an entry in `config/llm_prices.yaml`. The LLM client (`talent_radar.llm.client`) is the only code that calls a provider; S3.1 implements Anthropic structured output and logs every attempt.
 
 `config/companies.yaml` is the **seed / pinned** company list (hand-curated starting watchlist). Each entry has `name`, `ats_type` (`greenhouse`, `lever` or `ashby`), `ats_slug`, `careers_url`, and optional `notes` / `priority`. After import (S2.5), the DB `companies` table is the runtime source of truth.
 
@@ -52,5 +52,7 @@ The app itself runs as `uv run talent-radar <command>` (or `talent-radar` with `
 Implemented commands:
 - `uv run talent-radar ingest` — import the seed watchlist and pull jobs from Greenhouse, Lever, and Ashby boards.
 - `uv run talent-radar detect-ats <url>` — detect a company's ATS from a careers or board URL and print a YAML snippet for `config/companies.yaml`. Prints `unknown / unsupported ATS` when no supported board is found.
+
+The LLM client is a library used by later commands (`score`, `tailor`, …). It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
 
 Tests marked `live` (real network or LLM calls) are skipped by default. Run them with `uv run pytest --run-live`.

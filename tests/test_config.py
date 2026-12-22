@@ -124,6 +124,7 @@ def test_paths_resolve_from_a_subdirectory(monkeypatch: pytest.MonkeyPatch, cwd:
     assert settings.output_dir == REPO_ROOT / "output"
     assert settings.evals_dir == REPO_ROOT / "evals"
     assert settings.companies_path.is_file()
+    assert settings.llm_prices_path.is_file()
     assert settings.resolved_profile_path == REPO_ROOT / "profile" / "experience_bank.yaml"
 
 

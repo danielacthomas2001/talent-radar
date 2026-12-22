@@ -6,6 +6,7 @@ from alembic.config import Config
 from sqlalchemy import Engine, create_engine, make_url, text
 from sqlalchemy.orm import Session
 
+from fakes import fake_llm as fake_llm
 from talent_radar.config import ConfigError, Settings, load_settings
 from talent_radar.db.session import make_engine
 
