@@ -23,7 +23,7 @@ companies:
     ats_slug: metal
     careers_url: https://jobs.ashbyhq.com/metal
     notes: Private markets match with Altic
-    priority: 200
+    priority: 100
 
   - name: Revin
     ats_type: ashby
@@ -43,6 +43,7 @@ companies:
     ats_slug: mercor
     careers_url: https://jobs.ashbyhq.com/mercor
     notes: Recruiter reached out; agent harnesses
+    priority: 200
 
   - name: Notion
     ats_type: ashby
@@ -86,19 +87,21 @@ companies:
     ats_slug: commure
     careers_url: https://jobs.ashbyhq.com/commure
     notes: AI integrations role
+    priority: 200
 
   - name: Mosaic
     ats_type: ashby
     ats_slug: mosaic
     careers_url: https://jobs.ashbyhq.com/mosaic
     notes: Recruiter reached out; full-stack AI
+    priority: 200
 
   - name: Hebbia
     ats_type: ashby
     ats_slug: hebbia-ai
     careers_url: https://jobs.ashbyhq.com/hebbia-ai
     notes: AI search for finance; FDE-style roles
-    priority: 200
+    priority: 100
 
   - name: Harvey
     ats_type: ashby
@@ -111,14 +114,14 @@ companies:
     ats_slug: legora
     careers_url: https://jobs.ashbyhq.com/legora
     notes: Legal AI agents; NYC expansion
-    priority: 200
+    priority: 100
 
   - name: Sierra
     ats_type: ashby
     ats_slug: sierra
     careers_url: https://jobs.ashbyhq.com/sierra
     notes: Agent engineers who work with customers
-    priority: 200
+    priority: 100
 
   - name: Decagon
     ats_type: ashby
@@ -191,6 +194,7 @@ companies:
     ats_slug: addepar1
     careers_url: https://job-boards.greenhouse.io/addepar1
     notes: Wealth/private markets data
+    priority: 200
 
   - name: Carta
     ats_type: greenhouse
@@ -203,7 +207,7 @@ companies:
     ats_slug: ramp
     careers_url: https://jobs.ashbyhq.com/ramp
     notes: Fast-moving NYC eng; AI agents in finance
-    priority: 200
+    priority: 100
 
   - name: Plaid
     ats_type: ashby
@@ -360,6 +364,7 @@ companies:
     ats_slug: transformworks
     careers_url: https://jobs.ashbyhq.com/transformworks
     notes: FDE for healthcare/finance clients; you interviewed
+    priority: 200
 
   - name: Databricks
     ats_type: greenhouse
@@ -416,6 +421,7 @@ companies:
     ats_slug: GigaML
     careers_url: https://jobs.ashbyhq.com/GigaML
     notes: Voice AI agents for enterprise support; early-career backend role in NYC
+    priority: 200
 
   - name: Edra
     ats_type: ashby
