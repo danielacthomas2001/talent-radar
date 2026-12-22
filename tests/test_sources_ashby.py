@@ -137,6 +137,57 @@ def test_monthly_salary_is_not_stored_as_annual(board: dict[str, Any]) -> None:
     assert posting.salary_max is None
 
 
+def _with_components(board: dict[str, Any], components: list[dict[str, Any]]) -> RawJob:
+    job = copy.deepcopy(board["jobs"][0])
+    job["compensation"] = {"compensationTiers": [{"components": components}]}
+    return RawJob(source="ashby", source_job_id=job["id"], payload=job)
+
+
+def test_fractional_equity_does_not_reject_the_job(board: dict[str, Any]) -> None:
+    raw = _with_components(
+        board,
+        [
+            {
+                "compensationType": "Salary",
+                "interval": "1 YEAR",
+                "currencyCode": "USD",
+                "minValue": 150000,
+                "maxValue": 240000.5,
+            },
+            {
+                "compensationType": "EquityPercentage",
+                "interval": "NONE",
+                "currencyCode": None,
+                "minValue": 0.1,
+                "maxValue": 0.25,
+            },
+        ],
+    )
+    posting = make_adapter(serve(board)).normalize(raw)
+
+    assert posting.salary_min == 150_000
+    assert posting.salary_max == 240_000
+
+
+def test_fractional_hourly_pay_is_not_stored_as_annual(board: dict[str, Any]) -> None:
+    raw = _with_components(
+        board,
+        [
+            {
+                "compensationType": "Salary",
+                "interval": "1 HOUR",
+                "currencyCode": "USD",
+                "minValue": 62.98,
+                "maxValue": 110.58,
+            }
+        ],
+    )
+    posting = make_adapter(serve(board)).normalize(raw)
+
+    assert posting.salary_min is None
+    assert posting.salary_max is None
+
+
 def test_job_without_compensation_has_no_salary(board: dict[str, Any]) -> None:
     adapter = make_adapter(serve(board))
     raw = next(

@@ -19,7 +19,8 @@ Response: `{"jobs": [...], "apiVersion": 1}`. Fields used per job:
             compensationType  "Salary" | "EquityCashValue" | "Bonus" | ...
             interval          "1 YEAR" | "1 MONTH" | "1 HOUR" | "NONE"
             currencyCode      "USD" | "GBP" | ...
-            minValue, maxValue  whole currency units, or null for non-salary items
+            minValue, maxValue  number or null; fractional for hourly pay (62.98)
+                                and equity percentages (0.1)
 
 An unknown board returns 404 with the plain-text body `Not Found`.
 """
@@ -60,8 +61,8 @@ class _CompensationComponent(BaseModel):
     compensationType: str | None = None
     interval: str | None = None
     currencyCode: str | None = None
-    minValue: int | None = None
-    maxValue: int | None = None
+    minValue: float | None = None
+    maxValue: float | None = None
 
 
 class _CompensationTier(BaseModel):
@@ -192,5 +193,9 @@ def _usd_annual_salary(compensation: _Compensation | None) -> tuple[int | None, 
                 and component.currencyCode == SALARY_CURRENCY
                 and component.interval == ANNUAL_INTERVAL
             ):
-                return component.minValue, component.maxValue
+                return _whole_dollars(component.minValue), _whole_dollars(component.maxValue)
     return None, None
+
+
+def _whole_dollars(value: float | None) -> int | None:
+    return None if value is None else int(value)
