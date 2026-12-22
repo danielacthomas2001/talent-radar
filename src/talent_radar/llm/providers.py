@@ -21,9 +21,12 @@ _COMPLETE_STOP_REASONS = {"end_turn", "stop_sequence"}
 
 @dataclass(frozen=True)
 class TokenUsage:
+    """`tokens_in` is all input, including the cache reads and writes broken out below."""
+
     tokens_in: int
     tokens_out: int
     cached_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -47,10 +50,15 @@ class TextProviderResult:
 
 
 class LLMProvider(Protocol):
+    max_tokens: int  # output limit per call; the budget check assumes all of it is used
+
     def complete_structured(
-        self, *, model: str, prompt: str, schema: type[BaseModel]
+        self, *, model: str, prompt: str, schema: type[BaseModel], system: str | None = None
     ) -> StructuredProviderResult:
-        """Ask the provider for output matching `schema` via native structured output."""
+        """Ask for output matching `schema` via native structured output.
+
+        `system` is a prefix shared by many calls, cached where the provider supports it.
+        """
         ...
 
     def complete_text(self, *, model: str, prompt: str) -> TextProviderResult:
@@ -71,7 +79,7 @@ class AnthropicProvider:
         if not api_key:
             raise ConfigError("LLM_API_KEY is required to call Anthropic.")
         self._api_key = api_key
-        self._max_tokens = max_tokens
+        self.max_tokens = max_tokens
         if client is None:
             from anthropic import Anthropic
 
@@ -79,11 +87,16 @@ class AnthropicProvider:
         self._client = client
 
     def complete_structured(
-        self, *, model: str, prompt: str, schema: type[BaseModel]
+        self, *, model: str, prompt: str, schema: type[BaseModel], system: str | None = None
     ) -> StructuredProviderResult:
+        cached_prefix: dict[str, Any] = {}
+        if system:
+            cached_prefix["system"] = [
+                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+            ]
         response = self._client.messages.create(
             model=model,
-            max_tokens=self._max_tokens,
+            max_tokens=self.max_tokens,
             messages=[{"role": "user", "content": prompt}],
             output_config={
                 "format": {
@@ -91,6 +104,7 @@ class AnthropicProvider:
                     "schema": json_schema_for_anthropic(schema),
                 }
             },
+            **cached_prefix,
         )
         raw_text = _first_text(response)
         return StructuredProviderResult(
@@ -103,7 +117,7 @@ class AnthropicProvider:
     def complete_text(self, *, model: str, prompt: str) -> TextProviderResult:
         response = self._client.messages.create(
             model=model,
-            max_tokens=self._max_tokens,
+            max_tokens=self.max_tokens,
             messages=[{"role": "user", "content": prompt}],
         )
         return TextProviderResult(
@@ -118,7 +132,7 @@ class AnthropicProvider:
         if stop_reason is None or stop_reason in _COMPLETE_STOP_REASONS:
             return None
         if stop_reason == "max_tokens":
-            return f"output was cut off at the {self._max_tokens}-token limit (max_tokens)"
+            return f"output was cut off at the {self.max_tokens}-token limit (max_tokens)"
         if stop_reason == "refusal":
             return "the model declined to answer (refusal)"
         return f"the model stopped early ({stop_reason})"
@@ -153,9 +167,15 @@ def _usage_from(response: Any) -> TokenUsage:
     if usage is None:
         return TokenUsage(tokens_in=0, tokens_out=0, cached_tokens=0)
     cached = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
-    tokens_in = int(getattr(usage, "input_tokens", 0) or 0) + cached
-    tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
-    return TokenUsage(tokens_in=tokens_in, tokens_out=tokens_out, cached_tokens=cached)
+    cache_write = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
+    # Anthropic's `input_tokens` excludes both cache reads and cache writes.
+    tokens_in = int(getattr(usage, "input_tokens", 0) or 0) + cached + cache_write
+    return TokenUsage(
+        tokens_in=tokens_in,
+        tokens_out=int(getattr(usage, "output_tokens", 0) or 0),
+        cached_tokens=cached,
+        cache_write_tokens=cache_write,
+    )
 
 
 def _first_text(response: Any) -> str | None:

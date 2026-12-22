@@ -7,9 +7,11 @@ never touch the database. `DbCallLogger` writes `llm_calls` rows.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Protocol
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from talent_radar.db.models import LlmCall
@@ -31,11 +33,16 @@ class CallRecord:
     prompt_version: str | None = None
     job_id: int | None = None
     run_id: int | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class CallLogger(Protocol):
     def log(self, record: CallRecord) -> None:
         """Persist one call attempt."""
+        ...
+
+    def cost_since(self, start: datetime) -> Decimal:
+        """Total USD logged at or after `start` (used by the daily budget check)."""
         ...
 
 
@@ -48,9 +55,16 @@ class MemoryCallLogger:
     def log(self, record: CallRecord) -> None:
         self.records.append(record)
 
+    def cost_since(self, start: datetime) -> Decimal:
+        return sum((r.cost_usd for r in self.records if r.created_at >= start), Decimal(0))
+
 
 class DbCallLogger:
-    """Writes one `llm_calls` row per attempt. The caller owns commit/rollback."""
+    """Writes one `llm_calls` row per attempt. The caller owns commit/rollback.
+
+    Rolling back also erases the record of money already spent, so the daily budget would
+    under-count. Stages should commit after each job, not once at the end of a run.
+    """
 
     def __init__(self, session: Session) -> None:
         self._session = session
@@ -70,6 +84,13 @@ class DbCallLogger:
                 error=record.error,
                 job_id=record.job_id,
                 run_id=record.run_id,
+                created_at=record.created_at,
             )
         )
         self._session.flush()
+
+    def cost_since(self, start: datetime) -> Decimal:
+        total = self._session.scalar(
+            select(func.sum(LlmCall.cost_usd)).where(LlmCall.created_at >= start)
+        )
+        return total if total is not None else Decimal(0)

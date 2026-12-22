@@ -41,6 +41,24 @@ def test_cached_tokens_use_the_cached_rate() -> None:
     assert cost == Decimal("0.010000")
 
 
+def test_cache_writes_use_the_cache_write_rate() -> None:
+    price = load_price_table(PRICES).price_for("claude-haiku-5-5")
+    cost = compute_cost(price, tokens_in=1_000_000, tokens_out=0, cache_write_tokens=1_000_000)
+    assert cost == Decimal("0.125000")
+
+
+def test_cache_write_price_defaults_to_a_quarter_above_input(tmp_path: Path) -> None:
+    path = tmp_path / "llm_prices.yaml"
+    path.write_text('models:\n  m:\n    input: "4"\n    output: "20"\n', encoding="utf-8")
+    assert load_price_table(path).price_for("m").cache_write == Decimal("5")
+
+
+def test_cache_tokens_cannot_exceed_input_tokens() -> None:
+    price = load_price_table(PRICES).price_for("claude-haiku-5-5")
+    with pytest.raises(ValueError, match="cannot exceed"):
+        compute_cost(price, tokens_in=10, tokens_out=0, cached_tokens=6, cache_write_tokens=6)
+
+
 def test_missing_price_file(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="not found"):
         load_price_table(tmp_path / "missing.yaml")

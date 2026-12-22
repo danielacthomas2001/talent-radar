@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,8 +14,8 @@ import pytest
 from pydantic import BaseModel, Field
 
 from talent_radar.config import ConfigError, Settings, load_settings
-from talent_radar.llm.call_log import MemoryCallLogger
-from talent_radar.llm.client import LLMClient, LLMOutputError, build_llm_client
+from talent_radar.llm.call_log import CallRecord, MemoryCallLogger
+from talent_radar.llm.client import BudgetExceeded, LLMClient, LLMOutputError, build_llm_client
 from talent_radar.llm.cost import load_price_table
 from talent_radar.llm.providers import (
     AnthropicProvider,
@@ -43,9 +44,10 @@ class ScriptedProvider:
     text: str = "hello"
     prompts: list[str] = field(default_factory=list)
     models: list[str] = field(default_factory=list)
+    max_tokens: int = 4096
 
     def complete_structured(
-        self, *, model: str, prompt: str, schema: type[BaseModel]
+        self, *, model: str, prompt: str, schema: type[BaseModel], system: str | None = None
     ) -> StructuredProviderResult:
         self.prompts.append(prompt)
         self.models.append(model)
@@ -368,6 +370,163 @@ def test_separate_verify_provider_is_an_error_only_for_the_verify_stage(
     assert provider.prompts == []
 
     assert client.complete_text("score this", stage="assess") == "hello"
+
+
+# --- Budget (S3.4) ---
+# On Sonnet a scripted call costs $0.004 but could cost ~$0.041 (4096 output tokens at $10/M),
+# so a $0.043 limit allows the first call and stops the second.
+
+GOOD = {"fit_score": 50, "decision": "maybe"}
+ONE_CALL_LIMIT = 0.043
+
+
+def make_budget_client(
+    provider: ScriptedProvider,
+    log: MemoryCallLogger,
+    *,
+    daily: float = ONE_CALL_LIMIT,
+    max_cost_usd: float | None = None,
+) -> LLMClient:
+    return build_llm_client(
+        make_settings(max_daily_cost_usd=daily), log, provider=provider, max_cost_usd=max_cost_usd
+    )
+
+
+def test_call_that_would_pass_the_limit_is_not_made() -> None:
+    log = MemoryCallLogger()
+    provider = ScriptedProvider(structured=[GOOD, GOOD])
+    client = make_budget_client(provider, log)
+
+    client.complete_structured("one", FitPreview, stage="assess")
+    with pytest.raises(BudgetExceeded) as caught:
+        client.complete_structured("two", FitPreview, stage="assess")
+
+    assert provider.prompts == ["one"]
+    assert len(log.records) == 1
+    assert caught.value.spent == Decimal("0.004")
+    assert caught.value.limit == Decimal("0.043")
+
+
+def test_budget_applies_to_text_calls() -> None:
+    provider = ScriptedProvider(structured=[])
+    with pytest.raises(BudgetExceeded):
+        make_budget_client(provider, MemoryCallLogger(), daily=0).complete_text(
+            "hi", stage="assess"
+        )
+    assert provider.prompts == []
+
+
+def test_budget_is_checked_again_before_the_validation_retry() -> None:
+    log = MemoryCallLogger()
+    provider = ScriptedProvider(structured=[{"fit_score": "nope"}, GOOD])
+
+    with pytest.raises(BudgetExceeded):
+        make_budget_client(provider, log).complete_structured("one", FitPreview, stage="assess")
+
+    assert len(provider.prompts) == 1
+    assert len(log.records) == 1
+
+
+@pytest.mark.parametrize(
+    ("daily", "override", "allowed"), [(0.0, 1.0, True), (1.0, 0.01, False), (1.0, 0.0, False)]
+)
+def test_max_cost_usd_overrides_the_daily_limit(
+    daily: float, override: float, allowed: bool
+) -> None:
+    provider = ScriptedProvider(structured=[GOOD])
+    client = make_budget_client(provider, MemoryCallLogger(), daily=daily, max_cost_usd=override)
+
+    if allowed:
+        client.complete_structured("one", FitPreview, stage="assess")
+    else:
+        with pytest.raises(BudgetExceeded):
+            client.complete_structured("one", FitPreview, stage="assess")
+    assert len(provider.prompts) == int(allowed)
+
+
+def test_negative_max_cost_usd_is_rejected() -> None:
+    with pytest.raises(ValueError, match="max_cost_usd"):
+        make_budget_client(ScriptedProvider(structured=[]), MemoryCallLogger(), max_cost_usd=-1)
+
+
+@pytest.mark.parametrize(("age", "allowed"), [(timedelta(0), False), (timedelta(days=2), True)])
+def test_only_todays_spend_counts(age: timedelta, allowed: bool) -> None:
+    earlier = CallRecord(
+        stage="assess",
+        model="claude-sonnet-5-6",
+        tokens_in=0,
+        tokens_out=0,
+        cached_tokens=0,
+        latency_ms=0,
+        cost_usd=Decimal("5"),
+        success=True,
+        created_at=datetime.now(UTC) - age,
+    )
+    client = make_budget_client(
+        ScriptedProvider(structured=[GOOD]), MemoryCallLogger(records=[earlier])
+    )
+
+    if allowed:
+        client.complete_structured("one", FitPreview, stage="assess")
+    else:
+        with pytest.raises(BudgetExceeded):
+            client.complete_structured("one", FitPreview, stage="assess")
+
+
+def test_estimate_includes_the_system_prefix_at_the_cache_write_rate() -> None:
+    client = make_budget_client(ScriptedProvider(structured=[]), MemoryCallLogger(), daily=0)
+
+    def estimate(system: str | None) -> Decimal:
+        with pytest.raises(BudgetExceeded) as caught:
+            client.complete_structured("one", FitPreview, stage="assess", system=system)
+        return caught.value.estimate
+
+    # 30,000 bytes / 3 = 10,000 tokens at $2.50 per million
+    assert estimate("x" * 30_000) - estimate(None) == Decimal("0.025")
+
+
+# --- Prompt caching (S3.4) ---
+
+
+def test_system_prefix_is_cached_and_its_tokens_are_priced_at_cache_rates() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def create(**kwargs: Any) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text='{"fit_score": 9, "decision": "skip"}')],
+            stop_reason="end_turn",
+            usage=SimpleNamespace(
+                input_tokens=100,
+                cache_read_input_tokens=2000,
+                cache_creation_input_tokens=1000,
+                output_tokens=100,
+            ),
+        )
+
+    sdk = SimpleNamespace(messages=SimpleNamespace(create=create))
+    log = MemoryCallLogger()
+    client = make_client(AnthropicProvider(api_key=SECRET, client=sdk), log)  # type: ignore[arg-type]
+
+    client.complete_structured("the job", FitPreview, stage="assess", system="my profile")
+
+    assert calls[0]["system"] == [
+        {"type": "text", "text": "my profile", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert calls[0]["messages"] == [{"role": "user", "content": "the job"}]
+    record = log.records[0]
+    assert record.tokens_in == 3100
+    assert record.cached_tokens == 2000
+    # (100 x $2 + 2000 x $0.10 + 1000 x $2.50 + 100 x $10) per million
+    assert record.cost_usd == Decimal("0.003900")
+
+
+def test_no_system_block_is_sent_without_a_prefix() -> None:
+    fake = _FakeAnthropic()
+    AnthropicProvider(api_key=SECRET, client=fake).complete_structured(
+        model="claude-haiku-5-5", prompt="score this", schema=FitPreview
+    )
+    assert "system" not in fake.messages.calls[0]
 
 
 @pytest.mark.live

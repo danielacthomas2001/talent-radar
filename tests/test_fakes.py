@@ -85,3 +85,9 @@ def test_fake_client_records_the_prompt_version() -> None:
     client = FakeLLMClient({"assess": "ok"})
     client.complete_text("score this", stage="assess", prompt_version="assess_v1")
     assert client.calls[0]["prompt_version"] == "assess_v1"
+
+
+def test_fake_client_records_the_system_prefix() -> None:
+    client = FakeLLMClient({"assess": FIXTURE})
+    client.complete_structured("the job", FitPreview, stage="assess", system="my profile")
+    assert client.calls[0]["system"] == "my profile"

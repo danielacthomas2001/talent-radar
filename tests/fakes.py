@@ -27,7 +27,7 @@ class FakeLLMClient:
     - a list of any of these (consumed in order; the last one is then reused)
     - a path to a JSON fixture file
     - a string (`complete_text`, or JSON for structured calls)
-    - an exception, which is raised (e.g. `LLMOutputError("bad output")`)
+    - an exception, which is raised (e.g. `LLMOutputError` or `BudgetExceeded`)
 
     A structured answer that doesn't match the schema raises `LLMOutputError`, as the real
     client does once its retry is used up. The fake itself doesn't retry.
@@ -53,12 +53,18 @@ class FakeLLMClient:
         schema: type[T],
         *,
         stage: Stage,
+        system: str | None = None,
         prompt_version: str | None = None,
         job_id: int | None = None,
         run_id: int | None = None,
     ) -> T:
         payload = self._next(
-            stage, prompt=prompt, prompt_version=prompt_version, job_id=job_id, run_id=run_id
+            stage,
+            prompt=prompt,
+            system=system,
+            prompt_version=prompt_version,
+            job_id=job_id,
+            run_id=run_id,
         )
         try:
             if isinstance(payload, str):
@@ -88,11 +94,14 @@ class FakeLLMClient:
         stage: str,
         *,
         prompt: str,
+        system: str | None = None,
         prompt_version: str | None,
         job_id: int | None,
         run_id: int | None,
     ) -> Any:
         call = {"stage": stage, "prompt": prompt, "job_id": job_id, "run_id": run_id}
+        if system is not None:
+            call["system"] = system
         if prompt_version is not None:
             call["prompt_version"] = prompt_version
         self.calls.append(call)

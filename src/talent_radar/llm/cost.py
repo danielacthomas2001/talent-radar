@@ -16,6 +16,7 @@ from talent_radar.config import ConfigError
 
 _MILLION = Decimal("1000000")
 _COST_QUANTUM = Decimal("0.000001")
+_DEFAULT_CACHE_WRITE_MULTIPLIER = Decimal("1.25")
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class ModelPrice:
     input: Decimal
     output: Decimal
     cached_input: Decimal
+    cache_write: Decimal
 
 
 @dataclass(frozen=True)
@@ -64,11 +66,15 @@ def load_price_table(path: Path) -> PriceTable:
         if not isinstance(raw, dict):
             raise ConfigError(f"{path.name}: model {model!r}: expected a mapping of prices")
         try:
+            input_price = _as_price(raw["input"], model, "input")
             models[model] = ModelPrice(
-                input=_as_price(raw["input"], model, "input"),
+                input=input_price,
                 output=_as_price(raw["output"], model, "output"),
-                cached_input=_as_price(
-                    raw.get("cached_input", raw["input"]), model, "cached_input"
+                cached_input=_as_price(raw.get("cached_input", input_price), model, "cached_input"),
+                cache_write=_as_price(
+                    raw.get("cache_write", input_price * _DEFAULT_CACHE_WRITE_MULTIPLIER),
+                    model,
+                    "cache_write",
                 ),
             )
         except KeyError as error:
@@ -84,22 +90,23 @@ def compute_cost(
     tokens_in: int,
     tokens_out: int,
     cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> Decimal:
     """USD cost for one call, rounded to 6 decimal places to match `llm_calls.cost_usd`.
 
-    `cached_tokens` is the subset of input tokens billed at the cache-hit rate. Remaining
-    input tokens use the standard input rate. S3.1 records cached tokens as 0 unless the
-    provider reports them.
+    `tokens_in` is all input. `cached_tokens` (read from the cache) and `cache_write_tokens`
+    (written to it) are subsets billed at their own rates; the rest is standard input.
     """
-    if tokens_in < 0 or tokens_out < 0 or cached_tokens < 0:
+    if min(tokens_in, tokens_out, cached_tokens, cache_write_tokens) < 0:
         raise ValueError("token counts must be >= 0")
-    if cached_tokens > tokens_in:
-        raise ValueError("cached_tokens cannot exceed tokens_in")
+    if cached_tokens + cache_write_tokens > tokens_in:
+        raise ValueError("cached_tokens + cache_write_tokens cannot exceed tokens_in")
 
-    uncached_in = tokens_in - cached_tokens
+    uncached_in = tokens_in - cached_tokens - cache_write_tokens
     raw = (
         Decimal(uncached_in) * price.input
         + Decimal(cached_tokens) * price.cached_input
+        + Decimal(cache_write_tokens) * price.cache_write
         + Decimal(tokens_out) * price.output
     ) / _MILLION
     return raw.quantize(_COST_QUANTUM, rounding=ROUND_HALF_UP)

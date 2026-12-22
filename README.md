@@ -32,7 +32,9 @@ Alembic migrations live in `src/talent_radar/db/migrations/`. Create one with `u
 
 ## Configuration
 
-Settings are read from `.env` in the project root (and the environment, which takes precedence), so commands work from any subdirectory. Only `DATABASE_URL` is required; `.env.example` lists every setting. LLM models are set per stage (`LLM_MODEL_EXTRACT`, `_ASSESS`, `_TAILOR`, `_VERIFY`), each falling back to `LLM_MODEL_DEFAULT`. Every model ID must have an entry in `config/llm_prices.yaml`. The LLM client (`talent_radar.llm.client`) is the only code that calls a provider; S3.1 implements Anthropic structured output and logs every attempt.
+Settings are read from `.env` in the project root (and the environment, which takes precedence), so commands work from any subdirectory. Only `DATABASE_URL` is required; `.env.example` lists every setting. LLM models are set per stage (`LLM_MODEL_EXTRACT`, `_ASSESS`, `_TAILOR`, `_VERIFY`), each falling back to `LLM_MODEL_DEFAULT`. Every model ID must have an entry in `config/llm_prices.yaml`. The LLM client (`talent_radar.llm.client`) is the only code that calls a provider; it uses Anthropic structured output and logs every attempt.
+
+`MAX_DAILY_COST_USD` is a hard limit on LLM spend per day (local time). Before each call the client adds the call's worst-case cost to today's total in `llm_calls`, and raises `BudgetExceeded` without calling the provider if that would pass the limit. Text shared by many calls, such as the profile, is passed as `system=` so Anthropic can cache it; cache reads and writes are priced at their own rates.
 
 `config/companies.yaml` is the **seed / pinned** company list (hand-curated starting watchlist). Each entry has `name`, `ats_type` (`greenhouse`, `lever` or `ashby`), `ats_slug`, `careers_url`, and optional `notes` / `priority`. After import (S2.5), the DB `companies` table is the runtime source of truth.
 

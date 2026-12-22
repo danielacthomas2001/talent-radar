@@ -2,14 +2,19 @@
 
 Callers pass a prompt and, for structured calls, a Pydantic schema. The client picks the
 per-stage model, uses the provider's native structured output, retries once on validation
-failure, and logs every attempt. Budget limits and prompt caching arrive in S3.4.
+failure, and logs every attempt. Before each attempt it checks today's spend and raises
+`BudgetExceeded` instead of calling the provider if the limit could be passed.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
+from datetime import date, datetime
+from datetime import time as clock_time
+from decimal import Decimal
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -26,6 +31,9 @@ _build_override: Callable[..., Any] | None = None
 
 T = TypeVar("T", bound=BaseModel)
 
+# Rough and slightly high for English text, so cost estimates lean towards stopping early.
+_BYTES_PER_TOKEN = 3
+
 _RETRY_INSTRUCTION = (
     "The previous response failed validation against the required schema. "
     "Return a corrected object that matches the schema exactly.\n"
@@ -37,8 +45,25 @@ class LLMOutputError(Exception):
     """The model's output is unusable: invalid after the retry, cut off, or refused."""
 
 
+class BudgetExceeded(Exception):
+    """The next call could pass the spending limit, so it was not made."""
+
+    def __init__(self, *, spent: Decimal, estimate: Decimal, limit: Decimal) -> None:
+        super().__init__(
+            f"LLM budget reached: ${spent:.4f} spent today, and the next call could cost up to "
+            f"${estimate:.4f}, which would pass the ${limit:.2f} limit."
+        )
+        self.spent = spent
+        self.estimate = estimate
+        self.limit = limit
+
+
 class LLMClient:
-    """Thin wrapper: prompt in, validated result out, every attempt logged."""
+    """Thin wrapper: prompt in, validated result out, every attempt logged.
+
+    `max_cost_usd` replaces `MAX_DAILY_COST_USD` for this client. Like the setting, it is
+    compared with everything spent today, not only with what this client spends.
+    """
 
     def __init__(
         self,
@@ -48,7 +73,12 @@ class LLMClient:
         call_logger: CallLogger,
         prices: PriceTable,
         api_key: str | None = None,
+        max_cost_usd: float | Decimal | None = None,
     ) -> None:
+        if max_cost_usd is not None and max_cost_usd < 0:
+            raise ValueError("max_cost_usd must be >= 0")
+        limit = settings.max_daily_cost_usd if max_cost_usd is None else max_cost_usd
+        self._cost_limit = Decimal(str(limit))
         self._settings = settings
         self._provider = provider
         self._call_logger = call_logger
@@ -61,21 +91,29 @@ class LLMClient:
         schema: type[T],
         *,
         stage: Stage,
+        system: str | None = None,
         prompt_version: str | None = None,
         job_id: int | None = None,
         run_id: int | None = None,
     ) -> T:
+        """Return `schema` filled in by the model.
+
+        Put text that is identical across calls (e.g. the profile) in `system`: it is sent
+        first and cached. Anything that varies per job belongs in `prompt`.
+        """
         model = self._model_for(stage)
         price = self._prices.price_for(model)
         attempt_prompt = prompt
         last_error: str | None = None
+        schema_text = json.dumps(schema.model_json_schema())
 
         for attempt in range(2):
+            self._check_budget(price, attempt_prompt, schema_text, system=system)
             started = time.perf_counter()
             usage = TokenUsage(tokens_in=0, tokens_out=0)
             try:
                 result = self._provider.complete_structured(
-                    model=model, prompt=attempt_prompt, schema=schema
+                    model=model, prompt=attempt_prompt, schema=schema, system=system
                 )
                 usage = result.usage
                 _require_complete(result.incomplete_reason, stage)
@@ -143,6 +181,7 @@ class LLMClient:
     ) -> str:
         model = self._model_for(stage)
         price = self._prices.price_for(model)
+        self._check_budget(price, prompt)
         started = time.perf_counter()
         usage = TokenUsage(tokens_in=0, tokens_out=0)
         try:
@@ -191,6 +230,22 @@ class LLMClient:
             )
         return settings.model_for_stage(stage)
 
+    def _check_budget(self, price: ModelPrice, *texts: str, system: str | None = None) -> None:
+        """Raise `BudgetExceeded` if today's spend plus this call's worst case passes the limit.
+
+        The worst case is a full-length answer and no cache hit on `system`.
+        """
+        system_tokens = _estimate_tokens(system or "")
+        estimate = compute_cost(
+            price,
+            tokens_in=system_tokens + sum(_estimate_tokens(text) for text in texts),
+            tokens_out=self._provider.max_tokens,
+            cache_write_tokens=system_tokens,
+        )
+        spent = self._call_logger.cost_since(_start_of_today())
+        if spent + estimate > self._cost_limit:
+            raise BudgetExceeded(spent=spent, estimate=estimate, limit=self._cost_limit)
+
     def _log_attempt(
         self,
         *,
@@ -211,6 +266,7 @@ class LLMClient:
             tokens_in=usage.tokens_in,
             tokens_out=usage.tokens_out,
             cached_tokens=usage.cached_tokens,
+            cache_write_tokens=usage.cache_write_tokens,
         )
         record = CallRecord(
             stage=stage,
@@ -236,6 +292,7 @@ class LLMClient:
                 "tokens_in": usage.tokens_in,
                 "tokens_out": usage.tokens_out,
                 "cached_tokens": usage.cached_tokens,
+                "cache_write_tokens": usage.cache_write_tokens,
                 "latency_ms": latency_ms,
                 "cost_usd": str(cost),
                 "success": success,
@@ -256,15 +313,28 @@ def _require_complete(incomplete_reason: str | None, stage: Stage) -> None:
         raise LLMOutputError(f"Unusable output for stage {stage!r}: {incomplete_reason}")
 
 
+def _estimate_tokens(text: str) -> int:
+    return -(-len(text.encode("utf-8")) // _BYTES_PER_TOKEN)
+
+
+def _start_of_today() -> datetime:
+    """Midnight in the machine's local time zone, so the budget resets overnight."""
+    return datetime.combine(date.today(), clock_time.min).astimezone()
+
+
 def build_llm_client(
     settings: Settings,
     call_logger: CallLogger,
     *,
     provider: LLMProvider | None = None,
+    max_cost_usd: float | Decimal | None = None,
 ) -> LLMClient:
-    """Build a client from settings, loading the YAML price table."""
+    """Build a client from settings, loading the YAML price table.
+
+    `max_cost_usd` overrides `MAX_DAILY_COST_USD` for this run (`--max-cost`).
+    """
     if _build_override is not None:
-        return _build_override(settings, call_logger, provider=provider)
+        return _build_override(settings, call_logger, provider=provider, max_cost_usd=max_cost_usd)
     prices = load_price_table(settings.llm_prices_path)
     resolved_provider = provider if provider is not None else build_provider(settings)
     api_key = settings.llm_api_key.get_secret_value() if settings.llm_api_key is not None else None
@@ -274,4 +344,5 @@ def build_llm_client(
         call_logger=call_logger,
         prices=prices,
         api_key=api_key,
+        max_cost_usd=max_cost_usd,
     )
