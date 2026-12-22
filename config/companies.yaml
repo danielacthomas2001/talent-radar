@@ -3,18 +3,464 @@
 # without editing this file.
 # Fields: name, ats_type (greenhouse | lever | ashby), ats_slug, careers_url,
 # notes (optional), priority (optional int; higher = poll/score first).
-# The two entries below are examples; the real seed list is built in S2.8.
 
 companies:
-  - name: Anthropic
-    ats_type: greenhouse
-    ats_slug: anthropic
-    careers_url: https://www.anthropic.com/careers
-    notes: Example entry.
+  - name: Concourse
+    ats_type: ashby
+    ats_slug: concourse
+    careers_url: https://jobs.ashbyhq.com/concourse
+    notes: FDE paired with PMs; you got a recruiter screen
     priority: 200
+
+  - name: GovDash
+    ats_type: ashby
+    ats_slug: govdash
+    careers_url: https://jobs.ashbyhq.com/govdash
+    notes: Agents with traceability; evals; Altic-like work
+
+  - name: Metal
+    ats_type: ashby
+    ats_slug: metal
+    careers_url: https://jobs.ashbyhq.com/metal
+    notes: Private markets match with Altic
+    priority: 200
+
+  - name: Revin
+    ats_type: ashby
+    ats_slug: revin
+    careers_url: https://jobs.ashbyhq.com/revin
+    notes: FDE building voice/text agents
+    priority: 200
+
+  - name: Reacher
+    ats_type: ashby
+    ats_slug: reacher
+    careers_url: https://jobs.ashbyhq.com/reacher
+    notes: 'Exact stack: Python, FastAPI, Postgres, React'
+
+  - name: Mercor
+    ats_type: ashby
+    ats_slug: mercor
+    careers_url: https://jobs.ashbyhq.com/mercor
+    notes: Recruiter reached out; agent harnesses
+
+  - name: Notion
+    ats_type: ashby
+    ats_slug: notion
+    careers_url: https://jobs.ashbyhq.com/notion
+    notes: Junior roles; web infra + AI
+
+  - name: Cohere
+    ats_type: ashby
+    ats_slug: cohere
+    careers_url: https://jobs.ashbyhq.com/cohere
+    notes: FDE on agentic platform
 
   - name: Palantir
     ats_type: lever
     ats_slug: palantir
-    careers_url: https://www.palantir.com/careers/
-    notes: Example entry.
+    careers_url: https://jobs.lever.co/palantir
+    notes: The original FDE track
+    priority: 200
+
+  - name: Rogo
+    ats_type: ashby
+    ats_slug: rogo
+    careers_url: https://jobs.ashbyhq.com/rogo
+    notes: AI for investment banks; finance match
+
+  - name: Kustomer
+    ats_type: ashby
+    ats_slug: Kustomer
+    careers_url: https://jobs.ashbyhq.com/Kustomer
+    notes: Early-career full stack
+
+  - name: Yext
+    ats_type: greenhouse
+    ats_slug: yext
+    careers_url: https://job-boards.greenhouse.io/yext
+    notes: Search + AI products
+
+  - name: Commure
+    ats_type: ashby
+    ats_slug: commure
+    careers_url: https://jobs.ashbyhq.com/commure
+    notes: AI integrations role
+
+  - name: Mosaic
+    ats_type: ashby
+    ats_slug: mosaic
+    careers_url: https://jobs.ashbyhq.com/mosaic
+    notes: Recruiter reached out; full-stack AI
+
+  - name: Hebbia
+    ats_type: ashby
+    ats_slug: hebbia-ai
+    careers_url: https://jobs.ashbyhq.com/hebbia-ai
+    notes: AI search for finance; FDE-style roles
+    priority: 200
+
+  - name: Harvey
+    ats_type: ashby
+    ats_slug: harvey
+    careers_url: https://jobs.ashbyhq.com/harvey
+    notes: Applied AI + deployment roles
+
+  - name: Legora
+    ats_type: ashby
+    ats_slug: legora
+    careers_url: https://jobs.ashbyhq.com/legora
+    notes: Legal AI agents; NYC expansion
+    priority: 200
+
+  - name: Sierra
+    ats_type: ashby
+    ats_slug: sierra
+    careers_url: https://jobs.ashbyhq.com/sierra
+    notes: Agent engineers who work with customers
+    priority: 200
+
+  - name: Decagon
+    ats_type: ashby
+    ats_slug: decagon
+    careers_url: https://jobs.ashbyhq.com/decagon
+    notes: Agent product engineers / FDE
+
+  - name: Clay
+    ats_type: ashby
+    ats_slug: claylabs
+    careers_url: https://jobs.ashbyhq.com/claylabs
+    notes: AI-powered data workflows; strong NYC eng team
+
+  - name: Runway
+    ats_type: ashby
+    ats_slug: runway-ml
+    careers_url: https://jobs.ashbyhq.com/runway-ml
+    notes: AI product engineering in NYC
+
+  - name: Pinecone
+    ats_type: ashby
+    ats_slug: pinecone
+    careers_url: https://jobs.ashbyhq.com/pinecone
+    notes: Closes your RAG gap on the job
+
+  - name: Scale AI
+    ats_type: greenhouse
+    ats_slug: scaleai
+    careers_url: https://job-boards.greenhouse.io/scaleai
+    notes: Forward deployed / solutions roles
+
+  - name: OpenAI
+    ats_type: ashby
+    ats_slug: openai
+    careers_url: https://jobs.ashbyhq.com/openai
+    notes: Forward deployed / solutions roles (reach)
+
+  - name: Anthropic
+    ats_type: greenhouse
+    ats_slug: anthropic
+    careers_url: https://job-boards.greenhouse.io/anthropic
+    notes: Applied AI / solutions roles (reach)
+
+  - name: Glean
+    ats_type: greenhouse
+    ats_slug: gleanwork
+    careers_url: https://job-boards.greenhouse.io/gleanwork
+    notes: Deployment + AI search
+
+  - name: Writer
+    ats_type: ashby
+    ats_slug: writer
+    careers_url: https://jobs.ashbyhq.com/writer
+    notes: Agent builders working with customers
+
+  - name: AlphaSense
+    ats_type: greenhouse
+    ats_slug: alphasense
+    careers_url: https://job-boards.greenhouse.io/alphasense
+    notes: AI search for finance
+
+  - name: iCapital
+    ats_type: greenhouse
+    ats_slug: icapitalnetwork
+    careers_url: https://job-boards.greenhouse.io/icapitalnetwork
+    notes: Private markets platform; Altic-adjacent
+
+  - name: Addepar
+    ats_type: greenhouse
+    ats_slug: addepar1
+    careers_url: https://job-boards.greenhouse.io/addepar1
+    notes: Wealth/private markets data
+
+  - name: Carta
+    ats_type: greenhouse
+    ats_slug: carta
+    careers_url: https://job-boards.greenhouse.io/carta
+    notes: Private markets tooling
+
+  - name: Ramp
+    ats_type: ashby
+    ats_slug: ramp
+    careers_url: https://jobs.ashbyhq.com/ramp
+    notes: Fast-moving NYC eng; AI agents in finance
+    priority: 200
+
+  - name: Plaid
+    ats_type: ashby
+    ats_slug: plaid
+    careers_url: https://jobs.ashbyhq.com/plaid
+    notes: APIs + integrations
+
+  - name: Stripe
+    ats_type: greenhouse
+    ats_slug: stripe
+    careers_url: https://job-boards.greenhouse.io/stripe
+    notes: Solutions/deployment engineering
+
+  - name: Brex
+    ats_type: greenhouse
+    ats_slug: brex
+    careers_url: https://job-boards.greenhouse.io/brex
+    notes: AI agents for finance teams
+
+  - name: Mercury
+    ats_type: greenhouse
+    ats_slug: mercury
+    careers_url: https://job-boards.greenhouse.io/mercury
+    notes: Full-stack fintech
+
+  - name: Betterment
+    ats_type: greenhouse
+    ats_slug: betterment
+    careers_url: https://job-boards.greenhouse.io/betterment
+    notes: Python backend; fintech
+
+  - name: Public.com
+    ats_type: greenhouse
+    ats_slug: public
+    careers_url: https://job-boards.greenhouse.io/public
+    notes: AI features for retail investors
+
+  - name: Alloy
+    ats_type: greenhouse
+    ats_slug: alloy
+    careers_url: https://job-boards.greenhouse.io/alloy
+    notes: Identity/risk; regulated environment
+
+  - name: Unit
+    ats_type: ashby
+    ats_slug: unit
+    careers_url: https://jobs.ashbyhq.com/unit
+    notes: APIs + integrations
+
+  - name: Rho
+    ats_type: ashby
+    ats_slug: rho
+    careers_url: https://jobs.ashbyhq.com/rho
+    notes: Full-stack fintech
+
+  - name: Paxos
+    ats_type: ashby
+    ats_slug: paxos
+    careers_url: https://jobs.ashbyhq.com/paxos
+    notes: Backend in regulated finance
+
+  - name: Datadog
+    ats_type: greenhouse
+    ats_slug: datadog
+    careers_url: https://job-boards.greenhouse.io/datadog
+    notes: Early-career SWE; strong NYC presence
+
+  - name: MongoDB
+    ats_type: greenhouse
+    ats_slug: mongodb
+    careers_url: https://job-boards.greenhouse.io/mongodb
+    notes: Early-career SWE; solutions roles
+
+  - name: Cockroach Labs
+    ats_type: greenhouse
+    ats_slug: cockroachlabs
+    careers_url: https://job-boards.greenhouse.io/cockroachlabs
+    notes: Backend / solutions engineering
+
+  - name: Squarespace
+    ats_type: greenhouse
+    ats_slug: squarespace
+    careers_url: https://job-boards.greenhouse.io/squarespace
+    notes: Early-career SWE
+
+  - name: Spotify
+    ats_type: lever
+    ats_slug: spotify
+    careers_url: https://jobs.lever.co/spotify
+    notes: Early-career SWE
+
+  - name: Hex
+    ats_type: ashby
+    ats_slug: hex
+    careers_url: https://jobs.ashbyhq.com/hex
+    notes: AI + data product engineering
+
+  - name: Attio
+    ats_type: ashby
+    ats_slug: attio
+    careers_url: https://jobs.ashbyhq.com/attio
+    notes: AI-native product engineering
+
+  - name: Granola
+    ats_type: ashby
+    ats_slug: granola
+    careers_url: https://jobs.ashbyhq.com/granola
+    notes: Applied AI product
+
+  - name: Vanta
+    ats_type: ashby
+    ats_slug: vanta
+    careers_url: https://jobs.ashbyhq.com/vanta
+    notes: AI + compliance; integrations
+
+  - name: Flatiron Health
+    ats_type: greenhouse
+    ats_slug: flatironhealth
+    careers_url: https://job-boards.greenhouse.io/flatironhealth
+    notes: Healthcare data + ML
+
+  - name: Oscar Health
+    ats_type: greenhouse
+    ats_slug: oscar
+    careers_url: https://job-boards.greenhouse.io/oscar
+    notes: Applied AI in a regulated domain
+
+  - name: Zocdoc
+    ats_type: greenhouse
+    ats_slug: zocdoc
+    careers_url: https://job-boards.greenhouse.io/zocdoc
+    notes: Full-stack; AI scheduling
+
+  - name: Headway
+    ats_type: ashby
+    ats_slug: headway
+    careers_url: https://jobs.ashbyhq.com/headway
+    notes: Full-stack; integrations
+
+  - name: Komodo Health
+    ats_type: greenhouse
+    ats_slug: komodohealth
+    careers_url: https://job-boards.greenhouse.io/komodohealth
+    notes: Data platform + AI
+
+  - name: Rebuild
+    ats_type: ashby
+    ats_slug: rebuild
+    careers_url: https://jobs.ashbyhq.com/rebuild
+    notes: Previously targeted; ops-heavy
+
+  - name: Transformworks
+    ats_type: ashby
+    ats_slug: transformworks
+    careers_url: https://jobs.ashbyhq.com/transformworks
+    notes: FDE for healthcare/finance clients; you interviewed
+
+  - name: Databricks
+    ats_type: greenhouse
+    ats_slug: databricks
+    careers_url: https://job-boards.greenhouse.io/databricks
+    notes: Solutions / resident architect roles
+
+  - name: Snowflake
+    ats_type: ashby
+    ats_slug: snowflake
+    careers_url: https://jobs.ashbyhq.com/snowflake
+    notes: Solutions engineering
+
+  - name: Temporal
+    ats_type: ashby
+    ats_slug: temporal
+    careers_url: https://jobs.ashbyhq.com/temporal
+    notes: Workflow orchestration skills
+
+  - name: Nasdaq
+    ats_type: greenhouse
+    ats_slug: nasdaq
+    careers_url: https://job-boards.greenhouse.io/nasdaq
+    notes: Fintech engineering, AI for compliance
+
+  - name: The New York Times
+    ats_type: greenhouse
+    ats_slug: thenewyorktimes
+    careers_url: https://job-boards.greenhouse.io/thenewyorktimes
+    notes: Strong engineering culture; AI + product teams
+  
+  - name: Tennr
+    ats_type: ashby
+    ats_slug: tennr
+    careers_url: https://jobs.ashbyhq.com/tennr
+    notes: NYC healthcare AI; has an Associate Forward Deployed Engineer role
+    priority: 200
+
+  - name: Silna Health
+    ats_type: ashby
+    ats_slug: silnahealth.com
+    careers_url: https://jobs.ashbyhq.com/silnahealth.com
+    notes: NYC; Applied AI Engineer; Flask + Postgres; previously targeted
+    priority: 200
+
+  - name: Zingage
+    ats_type: ashby
+    ats_slug: Zingage
+    careers_url: https://jobs.ashbyhq.com/Zingage
+    notes: NYC home-care AI agents; FDE + new-grad SWE roles
+
+  - name: Giga
+    ats_type: ashby
+    ats_slug: GigaML
+    careers_url: https://jobs.ashbyhq.com/GigaML
+    notes: Voice AI agents for enterprise support; early-career backend role in NYC
+
+  - name: Edra
+    ats_type: ashby
+    ats_slug: edra
+    careers_url: https://jobs.ashbyhq.com/edra
+    notes: Series A; NYC FDE AI; founders ran Palantir's FDAIE
+
+  - name: Valon
+    ats_type: ashby
+    ats_slug: Valon
+    careers_url: https://jobs.ashbyhq.com/Valon
+    notes: AI-native OS for regulated finance; previously targeted
+
+  - name: Taktile
+    ats_type: ashby
+    ats_slug: taktile
+    careers_url: https://jobs.ashbyhq.com/taktile
+    notes: NYC HQ; agentic decisioning for banks/insurers; applied AI roles
+
+  - name: Basis
+    ats_type: ashby
+    ats_slug: basis-ai
+    careers_url: https://jobs.ashbyhq.com/basis-ai
+    notes: NYC Flatiron; AI agents for accounting; Deployed Intelligence team
+
+  - name: Levelpath
+    ats_type: ashby
+    ats_slug: levelpath
+    careers_url: https://jobs.ashbyhq.com/levelpath
+    notes: AI procurement; NYC solutions roles; previously targeted
+
+  - name: Modal
+    ats_type: ashby
+    ats_slug: modal
+    careers_url: https://jobs.ashbyhq.com/modal
+    notes: NYC AI infra; FDE roles (often senior)
+
+  - name: Perplexity
+    ats_type: ashby
+    ats_slug: perplexity
+    careers_url: https://jobs.ashbyhq.com/perplexity
+    notes: NYC office; applied AI + API platform roles (reach)
+
+  - name: ElevenLabs
+    ats_type: ashby
+    ats_slug: elevenlabs
+    careers_url: https://jobs.ashbyhq.com/elevenlabs
+    notes: Voice AI; NYC is second-largest hub; field engineering roles
