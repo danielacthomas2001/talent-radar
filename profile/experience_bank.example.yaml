@@ -1,0 +1,65 @@
+# Fictional experience bank for tests and as a template.
+# Copy to profile/experience_bank.yaml (git-ignored) and replace with real content.
+person:
+  name: Alex Rivera
+  location: New York, NY
+  work_authorization: US citizen, no sponsorship needed
+preferences:
+  locations: [New York, Remote-US]
+  min_base_salary: null
+  exclude_phrases: [security clearance required, active clearance]
+  max_years_required: 4
+  target_roles: [AI Engineer, Backend Engineer, Founding Engineer]
+  title_include: [engineer, developer, swe]
+  title_exclude: [staff, principal, director, manager, sales, account, designer, recruiter, intern]
+experience:
+  - id: northwind
+    company: Northwind Labs
+    title: Software Engineer, Backend
+    dates: Mar 2024 – Present
+    facts:
+      - id: northwind.api
+        text: Built a FastAPI service that serves internal reporting data to 4 product teams.
+      - id: northwind.postgres
+        text: Designed PostgreSQL tables and queries for a nightly jobs pipeline.
+  - id: harbor
+    company: Harbor Analytics
+    title: Software Engineer Intern
+    dates: Jun 2023 – Aug 2023
+    facts:
+      - id: harbor.etl
+        text: Wrote Python ETL jobs that loaded CSV exports into a warehouse.
+projects:
+  - id: ledger
+    name: Personal Ledger
+    kind: personal
+    facts:
+      - id: ledger.cli
+        text: Built a command-line tool that categorizes bank transactions with Python.
+  - id: compiler
+    name: Tiny Compiler
+    kind: class
+    facts:
+      - id: compiler.parser
+        text: Wrote a recursive-descent parser in Rust for a compilers course.
+education:
+  - id: stateu
+    school: State University
+    degree: B.S. Computer Science
+    dates: Sep 2020 – May 2024
+    facts:
+      - id: stateu.os
+        text: Implemented a user-space thread scheduler for an operating systems course.
+skills:
+  - id: skill.python
+    name: Python
+    evidence: [northwind.api, harbor.etl, ledger.cli]
+  - id: skill.postgresql
+    name: PostgreSQL
+    evidence: [northwind.postgres]
+  - id: skill.rust
+    name: Rust
+    evidence: [compiler.parser]
+  - id: skill.fastapi
+    name: FastAPI
+    evidence: [northwind.api]

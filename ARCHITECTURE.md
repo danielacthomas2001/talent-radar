@@ -1,0 +1,307 @@
+# Architecture
+
+How Talent Radar works **as built**, covering epics E1–E5. Read this before exploring the code.
+
+- `PROJECT_PLAN.md`: what we're building and why, including the hard rules
+- `BACKLOG.md`: the stories
+- `README.md`: setup and commands
+- This file: what exists today, where it lives, and what will surprise you
+
+Last checked against the code on 2026-12-24 (after S5.1). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+
+## Status
+
+| Epic | State | Where |
+|---|---|---|
+| E1 Data model | Built | `db/` |
+| E2 Job ingestion | Built | `sources/`, `pipeline/ingest.py`, `pipeline/dedupe.py` |
+| E3 LLM foundation | Built, but **no command uses it yet** | `llm/`, `tests/fakes.py` |
+| E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
+| E5 Profile, filters & scoring | **S5.1 only** (schema and loader). Filters and scoring are not started | `profile.py`, `profile/` |
+
+Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
+
+The working commands are `ingest`, `detect-ats` and `profile check`. Every other command in `cli.py` prints "not implemented". `prompts/` is empty, and `notify/` and `render/` are placeholders. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+
+## Overview
+
+```mermaid
+flowchart TD
+    yaml["config/companies.yaml<br/>seed list"] -->|import_seed_companies| companies[(companies)]
+    companies -->|highest priority first| ingest["pipeline/ingest.py<br/>run_ingest"]
+    boards["Greenhouse / Lever / Ashby<br/>public APIs"] --> http["sources/http.py<br/>HttpClient"]
+    http --> adapters["sources/*.py<br/>fetch + normalize"]
+    adapters -->|JobPosting| ingest
+    ingest -->|"dedupe key, upsert"| jobs[(jobs)]
+    ingest --> runs[(runs)]
+
+    jobs -.-> future["filter, score, tailor<br/>E5 onwards"]
+    hn["Hacker News thread<br/>E4"] -.-> jobs
+    future -.-> llm["llm/client.py<br/>LLMClient"]
+    hn -.-> llm
+    llm --> calls[(llm_calls)]
+    llm --> anthropic["Anthropic API"]
+```
+
+Solid lines are built. Dotted lines are planned.
+
+### Where to look
+
+| To change… | Go to |
+|---|---|
+| Settings, data file paths, seed list validation | `config.py` |
+| Commands | `cli.py` |
+| Tables and enums | `db/models.py`, plus a migration in `db/migrations/versions/` |
+| Allowed status changes, job upsert | `db/repository.py` |
+| Retries, request pacing, HTTP cache | `sources/http.py` |
+| How one ATS maps to our fields | `sources/greenhouse.py`, `lever.py`, `ashby.py` (API details are in each docstring) |
+| HTML and location cleaning | `sources/text.py` |
+| What an ingest run does | `pipeline/ingest.py` |
+| Duplicate keys | `pipeline/dedupe.py` |
+| LLM retries, budget, logging | `llm/client.py` |
+| Anthropic-specific code | `llm/providers.py` |
+| Model prices | `config/llm_prices.yaml`, `llm/cost.py` |
+| Experience bank schema and loading | `profile.py`, `profile/experience_bank.example.yaml` |
+
+### Shared foundations (E0)
+
+- **Settings:** `get_settings()` is cached for the process. Only `DATABASE_URL` is required. Data files are always located through paths on `Settings`.
+- **Sessions:** `session_scope()` commits on success and rolls back on any exception. Library code only calls `flush()`; the caller decides when to commit.
+- **Logs:** JSON lines on stderr. Fields passed with `extra=` appear in the output.
+
+## E1: Data model
+
+```mermaid
+erDiagram
+    companies |o--o{ jobs : "company_id (set null)"
+    jobs |o--o{ jobs : "canonical_job_id (set null)"
+    jobs ||--o{ assessments : cascade
+    jobs ||--o{ drafts : cascade
+    jobs ||--o{ applications : cascade
+    jobs ||--o| labels : cascade
+    jobs |o--o{ llm_calls : "job_id (set null)"
+    runs |o--o{ llm_calls : "run_id (set null)"
+```
+
+The labels show what happens when the parent row is deleted. `llm_calls` rows survive so that cost history does too.
+
+| Table | Holds | Written today? |
+|---|---|---|
+| `companies` | The watchlist. Unique on (`ats_type`, `ats_slug`) | Yes, by ingest |
+| `jobs` | One posting from one source. Unique on (`source`, `source_job_id`) | Yes, by ingest |
+| `runs` | One row per pipeline run, with counts and errors | Yes, by ingest |
+| `llm_calls` | One row per LLM attempt | By `DbCallLogger`, once a command uses it |
+| `assessments`, `drafts`, `applications`, `labels` | Scores, drafts, applications, eval labels | No (E5 onwards) |
+
+**Conventions**
+- Enum-like columns are `VARCHAR` with a `CHECK` constraint, and mostly `StrEnum`s in Python. Adding a value means changing the enum *and* writing a migration.
+- Timestamps are timezone-aware. Costs are `NUMERIC(12, 6)`.
+- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else.
+
+### Job status
+
+`transition_status()` in `db/repository.py` is the only way to change an existing job's status. It checks `ALLOWED_TRANSITIONS`, which copies the table in `PROJECT_PLAN.md` §4, and raises `InvalidTransition` otherwise. `closed` is terminal, and `duplicate` can only go back to `new`.
+
+Two separate ideas are easy to confuse:
+- **`jobs.is_active`**: is the posting still on the company's board? Ingest maintains this.
+- **`status = closed`**: *I'm* done with this job. Ingest never sets this, even though its summary has a count named `closed` (jobs that went inactive).
+
+`upsert_job()` refreshes posting fields and `last_seen_at`. It never touches `status`, `status_reason`, `first_seen_at` or `canonical_job_id`.
+
+## E2: Job ingestion
+
+### What `talent-radar ingest` does
+
+1. Creates a `runs` row.
+2. Upserts `config/companies.yaml` into `companies`, as pinned rows.
+3. Loads **every** company, highest `priority` first. `poll_tier` is stored but ignored until S16.4.
+4. For each company:
+   1. Picks the adapter for its `ats_type` and calls `fetch()`.
+   2. Normalizes and stores each job (see below).
+   3. Marks its active jobs that are missing from the response `is_active = false`.
+   4. Sets `last_polled_at`.
+5. Reopens live duplicates whose original has closed (see below).
+6. Saves counts and errors on the `runs` row and prints a summary.
+
+**Storing a job:**
+
+| Situation | Result |
+|---|---|
+| New, and no usable match from another source | Inserted as `new` |
+| New, and its `dedupe_key` matches a usable job from a *different* source | Inserted, then moved to `duplicate`, with `canonical_job_id` set to the earliest one |
+| Seen before | Fields refreshed, status unchanged. Counted as `updated` only if the description changed |
+| Seen before but inactive | Active again, counted as `reactivated` |
+
+A match is *usable* if it is still active or I've acted on it (`ACTED_ON_STATUSES`: `shortlisted` or later, including `closed`). After all companies are polled, `_reopen_orphaned_duplicates()` applies the same rule to existing duplicates. A live duplicate whose original is no longer usable is pointed at another usable match, or goes back to `new` if there is none (counted as `reopened`).
+
+`dedupe_key` is company, title and location, lowercased with punctuation removed. `description_hash` is a SHA-256 of the cleaned description.
+
+**When something fails:**
+
+| Failure | Effect |
+|---|---|
+| A company's fetch fails | Logged in `runs.errors`. Its jobs and `last_polled_at` are untouched, and the run continues |
+| One job is malformed, or the database rejects it | That job is skipped and logged (each job has its own savepoint). It still counts as present on the board, so it isn't marked inactive |
+| An exception escapes, or the database connection is lost | The whole run rolls back (see [Gotchas](#gotchas)) |
+
+### Adapters
+
+Every source implements `SourceAdapter` (`sources/base.py`): `fetch() -> list[RawJob]`, then `normalize(raw) -> JobPosting`. An adapter handles one company's board. `fetch()` raises `HttpError` on a bad response, and `normalize()` raises `ValueError` on a malformed job.
+
+| | Greenhouse | Lever | Ashby |
+|---|---|---|---|
+| `posted_at` | `first_published`, else `updated_at` | `createdAt` | `publishedAt` |
+| Remote type | Guessed from the location text | `workplaceType`, else guessed | `workplaceType`, else guessed |
+| Salary kept | First USD range | USD, annual only | First USD annual salary |
+| Quirk | HTML is escaped twice | Description is split across several fields | Unlisted jobs are skipped |
+
+`jobs` has no currency or pay-period column, so pay that isn't in USD (or, for Lever and Ashby, isn't annual) is dropped rather than stored wrongly.
+
+**To add an ATS:** write the adapter, add it to `default_adapter_factory()`, extend `ATSType` in `config.py`, write a migration for the `companies.ats_type` check, and add its URL patterns to `detect_ats.py`.
+
+### HTTP client
+
+All source requests go through `HttpClient`:
+- Up to 3 retries on 429, 500, 502, 503, 504 and connection errors, with exponential backoff. Honors a numeric `Retry-After`.
+- At least 1 second between requests to the same host (configurable).
+- Optional disk cache for GET requests, off unless `HTTP_CACHE_DIR` is set.
+- After the last retry a bad response is *returned*, not raised, so callers must check `status_code`.
+
+### Seed list and `detect-ats`
+
+`config/companies.yaml` is only the seed; the `companies` table is what gets polled. On re-import, leaving out `notes` or `priority` keeps the database value.
+
+`detect-ats <url>` looks for a supported board in the URL, then in the page's links. It confirms each match against the board's API and prints YAML to paste into the seed list.
+
+## E3: LLM foundation
+
+### How a call works
+
+```mermaid
+flowchart TD
+    start["complete_structured(prompt, schema, stage=…)"] --> model["Pick the stage's model and price"]
+    model --> budget{"Today's spend + worst case<br/>over the limit?"}
+    budget -->|yes| exceeded["BudgetExceeded<br/>no call made"]
+    budget -->|no| call["Provider call<br/>native JSON schema"]
+    call --> log["Log the attempt<br/>tokens, cost, latency"]
+    log --> valid{"Usable?"}
+    valid -->|yes| done["Validated Pydantic object"]
+    valid -->|"invalid, first time"| retry["Add the validation error<br/>to the prompt"]
+    retry --> budget
+    valid -->|"invalid twice, cut off or refused"| failed["LLMOutputError"]
+```
+
+Use `build_llm_client(settings, call_logger, max_cost_usd=…)` to get a client. `complete_text()` works the same way but has no validation, retry or `system=` prefix.
+
+**What callers need to handle**
+
+| Exception | Meaning | Expected response |
+|---|---|---|
+| `BudgetExceeded` | The call could pass the limit, so it wasn't made | Stop the stage cleanly; leave remaining jobs in `new` |
+| `LLMOutputError` | The output is unusable | Mark that job `errored` and continue |
+| `ConfigError` | Missing model, price or API key | Let it stop the run |
+
+Provider errors, such as network failures, are logged and re-raised unchanged.
+
+### The pieces
+
+- **Stages:** `extract`, `assess`, `tailor`, `verify`. Each uses `LLM_MODEL_<STAGE>`, falling back to `LLM_MODEL_DEFAULT`. Every model needs an entry in `config/llm_prices.yaml`.
+- **Provider:** Anthropic only. `LLM_PROVIDER=openai` and the `LLM_VERIFY_PROVIDER` / `LLM_VERIFY_API_KEY` settings exist but raise `ConfigError` when used.
+- **Budget:** checked before every attempt, retries included. The worst case assumes a full-length answer (4,096 tokens) and no cache hit. The day resets at local midnight.
+- **Caching:** put text shared by many calls, such as the profile, in `system=`. It is sent first and marked for Anthropic's cache. Anything that varies per job goes in `prompt`.
+- **Logging:** `CallLogger` is passed in: `DbCallLogger` for real use, `MemoryCallLogger` in client tests. The API key is redacted from logged errors.
+- **Prompts:** `load_prompt("assess")` returns the highest version of `prompts/assess_v<N>.md`. `.render(**values)` fills the placeholders and fails if one is missing. Store `.prompt_version` (e.g. `assess_v1`) with results. Write literal braces as `{{` and `}}`.
+
+### Testing LLM code
+
+Use the `fake_llm` fixture from `tests/fakes.py`. It replaces what `build_llm_client()` returns, so pipeline code must get its client from there.
+
+```python
+fake_llm.set_response("assess", {"fit_score": 80})                  # same answer every time
+fake_llm.set_response("assess", [first_answer, LLMOutputError("bad")])  # in order; the last one repeats
+```
+
+## E4: Hacker News (not built)
+
+No Hacker News code exists. This section is the plan from `BACKLOG.md` plus what the current code implies. It is scheduled after E16 and the E12 alert emails.
+
+**Plan**
+- **S4.1:** find the latest `whoishiring` thread, download its top-level comments and store them, skipping any already stored.
+- **S4.2:** use the `extract` stage to turn each comment into zero or more roles, with one `JobPosting` per role.
+
+**Already in place**
+- `jobs.company_id` can be null, with the name in `company_name`.
+- `source` is free text, so `"hn"` needs no migration. Role IDs will be `<comment_id>:<n>`.
+- Closing missing jobs works per company, so it can't touch Hacker News jobs.
+- The `extract` stage and its model setting exist.
+
+**To settle before starting**
+1. **One comment can hold several roles**, but `SourceAdapter.normalize()` returns exactly one `JobPosting`. Either the protocol changes or extraction happens before it.
+2. **`run_ingest()` loops over companies**, and `_store_posting()` requires one. Hacker News needs its own entry point and a way to store jobs without a company.
+3. **Raw comments have no table.** Storing them needs a migration or a file store.
+4. **Commits:** extraction costs money, so it can't share ingest's single transaction (see [Gotchas](#gotchas), "Transactions").
+
+## E5: Profile, filters & scoring
+
+Only **S5.1** is built: the experience bank schema, loader, and `talent-radar profile check`. Hard filters (S5.3) and fit scoring (S5.4) are not started. S5.2 is filling in the real bank.
+
+### Experience bank
+
+`load_profile()` reads `PROFILE_PATH` (default `profile/experience_bank.yaml`) through `Settings`. If that file is missing, the error tells you to copy `profile/experience_bank.example.yaml`. Tests load the example file only.
+
+| Item | ID rule | Notes |
+|---|---|---|
+| Experience, project, education | lowercase slug (`northwind`) | Dates look like `Oct 2025 – Present` or `Jun 2023 – Aug 2023` |
+| Fact | `section.slug`, prefix must match the parent id | `all_facts()` returns experience, project, and education facts |
+| Skill | `skill.slug` | Optional `evidence` lists fact IDs; unknown IDs fail validation |
+
+Tiers are derived, not stored on each fact:
+
+| Where the fact lives | Tier |
+|---|---|
+| `experience` | `professional` |
+| project with `kind: personal` | `personal` |
+| project with `kind: class`, or `education` | `academic` |
+
+A skill's tier is the strongest evidence tier (`professional` > `personal` > `academic`). A skill with no evidence is valid; `profile check` prints a warning. `min_base_salary` is stored on preferences and is unused until the S5.3 filters.
+
+`get_fact()`, `get_skill()` and `all_facts()` are the lookup helpers later stages should use.
+
+## Gotchas
+
+Things that are easy to get wrong. Some are deliberate and some are limitations.
+
+**Transactions**
+- `ingest` runs in **one transaction**. If the process dies or an exception escapes, every company's results from that run are lost.
+- `DbCallLogger` doesn't commit. A rollback erases the record of money already spent, and the daily budget then under-counts. **LLM stages should commit after each job.**
+
+**Budget**
+- `max_cost_usd` replaces the daily limit but is still compared with **everything spent today**. It is not a separate allowance for one run.
+- `runs.total_cost_usd` exists, but nothing fills it in yet.
+
+**Ingest**
+- Deleting a company from `companies.yaml` doesn't stop it being polled. Changing its slug there creates a second company.
+- If a closed original comes back after its duplicate was reopened, both stay visible. Nothing merges them again.
+- The same role listed in several locations by one source is *not* merged. That is S5.3.
+- The HTTP cache never expires. With `HTTP_CACHE_DIR` set, `ingest` keeps seeing old boards.
+- Greenhouse pay ranges carry no pay period in the fields we read, so an hourly range would be stored as if it were annual.
+
+**Locations** (these matter for the S5.3 filters)
+- Remote locations keep the country exactly as posted: `Remote - US`, `Remote-US` and `Remote (US)` are all possible, so filters need to handle each form.
+- `NYC or Remote` gets `remote_type = remote`.
+- Without other hints, New York, San Francisco and Los Angeles are guessed as `onsite`. Other cities are `unknown`.
+- Capital `LA` becomes `Los Angeles`, except after a comma, where it is taken as Louisiana (`New Orleans, LA`). So `NYC, LA` keeps `LA` as written.
+
+**LLM schemas**
+- `dict` fields are rejected, because Anthropic's structured output can't fill them. Use a list of models.
+- Limits such as `ge=0` aren't enforced by Anthropic. They are checked when the response is validated.
+
+## Tests
+
+| Kind | How it works |
+|---|---|
+| Unit | No network. Adapters use real saved responses from `tests/fixtures/` over a mocked transport |
+| `@pytest.mark.db` | Real Postgres (`TEST_DATABASE_URL`) through `db_session`, rolled back after each test |
+| `@pytest.mark.live` | Real network or LLM calls. Skipped unless `--run-live` is passed |
+
+Ingest tests run the real adapters over a mocked transport. `run_ingest()` also accepts an `adapter_factory` if a test needs a fake source. CI runs lint, migrations and everything except live tests.

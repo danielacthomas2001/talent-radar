@@ -104,6 +104,7 @@ Allowed transitions (this table is the source of truth; `db/repository.py` copie
 |---|---|---|
 | `new` | `filtered_out` | A hard filter fails (reason stored in `status_reason`) |
 | `new` | `duplicate` | Same job already exists (`canonical_job_id` set) |
+| `duplicate` | `new` | Its canonical job closed on its board before I acted on it, and this posting is still live |
 | `new` | `scored` | Assessment stored |
 | `new` | `errored` | Assessment failed after retry (error stored in `status_reason`) |
 | `errored` | `new` | I retry (`talent-radar score --retry-errored`) |
@@ -118,9 +119,9 @@ Allowed transitions (this table is the source of truth; `db/repository.py` copie
 | `applied` | `replied` / `follow_up_due` | Reply detected or logged / follow-up date reached |
 | `follow_up_due` | `applied` | I followed up; the follow-up timer resets |
 | `follow_up_due` | `replied` | Reply detected or logged |
-| any non-terminal | `closed` | I close it, or it's rejected / I withdraw |
+| any except `closed` and `duplicate` | `closed` | I close it, or it's rejected / I withdraw |
 
-`closed` and `duplicate` are terminal. Re-scoring (`--rescore`) adds a new assessment row without changing status. Whether a posting is still live is tracked separately in `jobs.is_active`, not as a status.
+`closed` is terminal, and `duplicate` can only go back to `new`. "Acted on" means `shortlisted` or any later status, including `closed`. Re-scoring (`--rescore`) adds a new assessment row without changing status. Whether a posting is still live is tracked separately in `jobs.is_active`, not as a status.
 
 ---
 
@@ -230,13 +231,27 @@ experience:
       - id: ct.tool_framework
         text: Built a framework converting OpenAPI/REST contracts into 30+ AI-callable tools with validated parameters and standardized error handling.
       # ... every resume bullet and any extra true detail, one fact per entry
-projects: [...]
-education: [...]
+projects:
+  - id: ledger
+    name: Personal Ledger
+    kind: personal   # class | personal
+    facts:
+      - id: ledger.cli
+        text: Built a command-line tool that categorizes bank transactions with Python.
+education:
+  - id: stateu
+    school: State University
+    degree: B.S. Computer Science
+    dates: Sep 2020 – May 2024
+    facts: []        # optional; class/course facts go here
 skills:
   - id: skill.python
     name: Python
+    evidence: [ct.altic_backend]   # fact IDs that show where the skill was used
   # ... resumes select skills by ID; they are never written freely
 ```
+
+Dates use `Mon YYYY – Present` or `Mon YYYY – Mon YYYY`. Experience, project and education IDs are lowercase slugs. Fact and skill IDs use `section.slug`, and a fact ID must start with its parent slug. Fact tiers are derived: experience is `professional`, a `personal` project is `personal`, and a `class` project or education fact is `academic`. A skill's tier is the strongest tier among its evidence facts. `profile/experience_bank.example.yaml` is the fictional file tests load.
 
 Copy everything from my current resume into this file first. More detailed true facts can be added later. The more there is in the bank, the better the tailoring.
 
@@ -253,7 +268,7 @@ Copy everything from my current resume into this file first. More detailed true 
 - **Light vs full fetch (discovery probes and large sweeps):** when an ATS list endpoint can return titles/locations without full HTML, run title+location filters first. Store non-matches as `filtered_out` with the rule reason (keeps the eval sample of filtered jobs). Fetch full descriptions only for title+location hits before scoring.
 
 ### [2] Duplicate detection
-- **Exact (v1):** a new job whose `dedupe_key` matches an existing job from a *different* source becomes `duplicate`, with `canonical_job_id` pointing to the earliest one. Duplicates are never scored.
+- **Exact (v1):** a new job whose `dedupe_key` matches an existing job from a *different* source becomes `duplicate`, with `canonical_job_id` pointing to the earliest one. A job that is no longer active only counts as a match if I acted on it (§4), so a live posting is never hidden behind a closed one I haven't dealt with. If that happens later, ingest points the duplicate at another live match, or moves it back to `new` if there is none. Duplicates are never scored.
 - **Same role, several locations (v1):** after hard filters, jobs passing filters with the same company and normalized title are grouped. One is scored; the others become `duplicate` of it, and the digest lists all their locations.
 - **Fuzzy (v2):** cosine similarity of description embeddings above a threshold (start at 0.92 and tune) within the same company → link to `canonical_job_id`.
 - Record which sources a job appeared on (useful later for "which boards work best").

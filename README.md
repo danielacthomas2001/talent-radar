@@ -2,7 +2,7 @@
 
 A personal job-search agent: it collects postings from public job boards, scores them against my experience, and drafts tailored resumes where every sentence traces back to a real fact. Nothing is ever submitted or sent automatically.
 
-Work in progress. See `PROJECT_PLAN.md` for the design and `BACKLOG.md` for the stories.
+Work in progress. See `ARCHITECTURE.md` for how the code works today, `PROJECT_PLAN.md` for the full design and `BACKLOG.md` for the stories.
 
 ## Setup
 
@@ -54,6 +54,9 @@ The app itself runs as `uv run talent-radar <command>` (or `talent-radar` with `
 Implemented commands:
 - `uv run talent-radar ingest` — import the seed watchlist and pull jobs from Greenhouse, Lever, and Ashby boards.
 - `uv run talent-radar detect-ats <url>` — detect a company's ATS from a careers or board URL and print a YAML snippet for `config/companies.yaml`. Prints `unknown / unsupported ATS` when no supported board is found.
+- `uv run talent-radar profile check` — validate `PROFILE_PATH` (default `profile/experience_bank.yaml`) and print a short summary. Copy `profile/experience_bank.example.yaml` to that path before the first check.
+
+The experience bank schema lives in `talent_radar.profile`. Tests load `profile/experience_bank.example.yaml`, never the real file.
 
 The LLM client is a library used by later commands (`score`, `tailor`, …). It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
 

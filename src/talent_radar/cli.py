@@ -12,6 +12,8 @@ app = typer.Typer(
     help="Talent Radar: collect, score and draft job applications. Nothing is ever sent for you.",
     no_args_is_help=True,
 )
+profile_app = typer.Typer(help="Experience bank commands.", no_args_is_help=True)
+app.add_typer(profile_app, name="profile")
 
 
 @app.callback()
@@ -37,6 +39,7 @@ def _print_ingest_summary(result: IngestResult) -> None:
         ("first poll companies", result.first_poll_companies),
         ("closed", result.closed),
         ("reactivated", result.reactivated),
+        ("reopened", result.reopened),
     ]
     typer.echo("ingest summary")
     for label, value in rows:
@@ -84,6 +87,19 @@ def ingest() -> None:
     ):
         result = run_ingest(session, companies_path=settings.companies_path, http=http)
     _print_ingest_summary(result)
+
+
+@profile_app.command("check")
+def profile_check() -> None:
+    """Validate the experience bank and print a short summary."""
+    from talent_radar.profile import ProfileError, format_profile_check, load_profile
+
+    try:
+        bank = load_profile()
+    except ProfileError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(format_profile_check(bank))
 
 
 @app.command()

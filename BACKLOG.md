@@ -182,7 +182,7 @@ Board APIs are per-company, so a small hand list misses most openings. Discovery
 - `db/repository.py`: `upsert_job()`, `get_jobs_by_status()`, `transition_status(job, new_status, reason=None)` that enforces allowed transitions and raises `InvalidTransition` otherwise. `reason` is stored in `status_reason`.
 - Allowed transitions defined in one dict that copies the PROJECT_PLAN.md §4 table exactly (don't add or remove any).
 **Acceptance criteria**
-- [ ] Unit tests cover every allowed transition and several disallowed ones (e.g. `new → applied`, `closed → scored`, anything out of `duplicate`)
+- [ ] Unit tests cover every allowed transition and several disallowed ones (e.g. `new → applied`, `closed → scored`, anything out of `duplicate` except `→ new`)
 - [ ] `upsert_job` updates the existing row for the same (`source`, `source_job_id`) instead of duplicating
 **Out of scope:** Fuzzy duplicate detection (E11).
 
@@ -360,8 +360,8 @@ Board APIs are per-company, so a small hand list misses most openings. Discovery
 ### S5.1: Experience bank schema & loader · 2 pts · Agent · depends on S0.2
 **What this is:** The file of everything true about your background, in a strict format. It's the only source the AI can draw facts from.
 **Scope**
-- `src/talent_radar/profile.py`: Pydantic schema for the experience bank (see PROJECT_PLAN.md §7): person, preferences (including `title_include`, `title_exclude`, `exclude_phrases`, `max_years_required`), experience (with facts), projects, education, skills (each with an ID).
-- Validator: every fact and skill ID is unique and follows the `section.slug` pattern; dates in a consistent format.
+- `src/talent_radar/profile.py`: Pydantic schema for the experience bank (see PROJECT_PLAN.md §7): person, preferences (including `title_include`, `title_exclude`, `exclude_phrases`, `max_years_required`, `min_base_salary`), experience (with facts), projects (`kind`: `class` | `personal`, with facts), education (optional facts), skills (each with an ID and optional `evidence` fact IDs).
+- Validator: every fact and skill ID is unique and follows the `section.slug` pattern; parent IDs are lowercase slugs; dates look like `Oct 2025 – Present` or `Jun 2023 – Aug 2023`. Fact tiers are derived from where the fact lives; a skill's tier is the strongest evidence tier. A skill with no evidence is a `profile check` warning.
 - Loads from `PROFILE_PATH`; if the real file is missing, the error says to copy the example file.
 - `talent-radar profile check` prints a summary and any errors.
 - `profile/experience_bank.example.yaml` (committed): fictional person, 2 experiences, a few facts, projects and skills. All tests use this file.

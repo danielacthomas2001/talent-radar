@@ -9,6 +9,7 @@ from talent_radar.cli import app
 COMMANDS = [
     "detect-ats",
     "ingest",
+    "profile",
     "score",
     "digest",
     "run",
@@ -40,7 +41,9 @@ def test_help_lists_all_commands() -> None:
         assert command in result.output
 
 
-STUB_COMMANDS = [command for command in COMMANDS if command not in {"ingest", "detect-ats"}]
+STUB_COMMANDS = [
+    command for command in COMMANDS if command not in {"ingest", "detect-ats", "profile"}
+]
 
 
 @pytest.mark.parametrize("command", STUB_COMMANDS)
