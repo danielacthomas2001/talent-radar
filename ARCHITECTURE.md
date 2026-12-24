@@ -7,7 +7,7 @@ How Talent Radar works **as built**, covering epics E1–E5. Read this before ex
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-24 (after S5.1). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-24 (after S5.3). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -17,11 +17,11 @@ Last checked against the code on 2026-12-24 (after S5.1). If a story changes som
 | E2 Job ingestion | Built | `sources/`, `pipeline/ingest.py`, `pipeline/dedupe.py` |
 | E3 LLM foundation | Built, but **no command uses it yet** | `llm/`, `tests/fakes.py` |
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
-| E5 Profile, filters & scoring | **S5.1 only** (schema and loader). Filters and scoring are not started | `profile.py`, `profile/` |
+| E5 Profile, filters & scoring | **S5.1–S5.3 built**. Fit scoring (S5.4) is not started | `profile.py`, `pipeline/filters.py` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats` and `profile check`. Every other command in `cli.py` prints "not implemented". `prompts/` is empty, and `notify/` and `render/` are placeholders. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+The working commands are `ingest`, `detect-ats`, `profile check` and `score` (filters only). Every other command in `cli.py` prints "not implemented". `prompts/` is empty, and `notify/` and `render/` are placeholders. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
 
 ## Overview
 
@@ -62,6 +62,7 @@ Solid lines are built. Dotted lines are planned.
 | Anthropic-specific code | `llm/providers.py` |
 | Model prices | `config/llm_prices.yaml`, `llm/cost.py` |
 | Experience bank schema and loading | `profile.py`, `profile/experience_bank.example.yaml` |
+| Hard filters and location grouping | `pipeline/filters.py` |
 
 ### Shared foundations (E0)
 
@@ -243,7 +244,7 @@ No Hacker News code exists. This section is the plan from `BACKLOG.md` plus what
 
 ## E5: Profile, filters & scoring
 
-Only **S5.1** is built: the experience bank schema, loader, and `talent-radar profile check`. Hard filters (S5.3) and fit scoring (S5.4) are not started. S5.2 is filling in the real bank.
+**S5.1–S5.3** are built: the experience bank, `profile check`, and hard filters. Fit scoring (S5.4) is not started. `talent-radar score` currently filters and groups jobs; it does not call an LLM.
 
 ### Experience bank
 
@@ -263,9 +264,20 @@ Tiers are derived, not stored on each fact:
 | project with `kind: personal` | `personal` |
 | project with `kind: class`, or `education` | `academic` |
 
-A skill's tier is the strongest evidence tier (`professional` > `personal` > `academic`). A skill with no evidence is valid; `profile check` prints a warning. `min_base_salary` is stored on preferences and is unused until the S5.3 filters.
+A skill's tier is the strongest evidence tier (`professional` > `personal` > `academic`). A skill with no evidence is valid; `profile check` prints a warning.
 
 `get_fact()`, `get_skill()` and `all_facts()` are the lookup helpers later stages should use.
+
+### Hard filters
+
+`run_filters()` loads active `new` jobs and applies rules in this order: title, location, `exclude_phrases`, sponsorship, seniority, salary. The first failure wins. Failures become `filtered_out` with `status_reason` = `rule: reason`. Rules are conservative: an unclear location, a years range, or a missing salary lets the job through.
+
+- Title keywords match whole words or phrases, so `intern` does not catch `Internal`.
+- Location uses `preferences.locations`. Bare `Remote` passes. Explicit non-US remote fails when `Remote-US` is preferred. A known other city such as Princeton fails.
+- Salary drops a job only when `salary_max` is at least 20,000 and below `min_base_salary`. A max under 20,000 is treated as unknown, because Greenhouse hourly pay can be stored as if it were annual.
+- After filtering, jobs with the same company and normalized title are grouped. The earliest `first_seen_at` stays `new`; the others become `duplicate`.
+
+`talent-radar score --dry-run` prints per-rule counts and writes nothing. `--refilter` moves active `filtered_out` jobs back to `new` first.
 
 ## Gotchas
 
@@ -282,7 +294,7 @@ Things that are easy to get wrong. Some are deliberate and some are limitations.
 **Ingest**
 - Deleting a company from `companies.yaml` doesn't stop it being polled. Changing its slug there creates a second company.
 - If a closed original comes back after its duplicate was reopened, both stay visible. Nothing merges them again.
-- The same role listed in several locations by one source is *not* merged. That is S5.3.
+- The same role listed in several locations by one source is merged later by `score`, not by ingest.
 - The HTTP cache never expires. With `HTTP_CACHE_DIR` set, `ingest` keeps seeing old boards.
 - Greenhouse pay ranges carry no pay period in the fields we read, so an hourly range would be stored as if it were annual.
 

@@ -1,0 +1,247 @@
+"""S5.3: hard filters, dry-run counts, and location grouping."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from sqlalchemy.orm import Session
+from typer.testing import CliRunner
+
+from talent_radar.cli import app
+from talent_radar.config import get_settings
+from talent_radar.db.models import Job, JobStatus, RemoteType
+from talent_radar.pipeline.filters import apply_rules, run_filters
+from talent_radar.profile import ExperienceBank, load_profile
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE_PATH = REPO_ROOT / "profile" / "experience_bank.example.yaml"
+runner = CliRunner()
+
+
+@dataclass
+class SampleJob:
+    title: str
+    location: str | None = "New York, NY"
+    remote_type: RemoteType = RemoteType.ONSITE
+    description_text: str = "Build APIs."
+    salary_max: int | None = None
+
+
+@pytest.fixture
+def bank() -> ExperienceBank:
+    return load_profile(EXAMPLE_PATH)
+
+
+def make_job(**overrides: object) -> Job:
+    values: dict[str, object] = {
+        "company_name": "Acme Labs",
+        "source": "greenhouse",
+        "source_job_id": "gh-1",
+        "url": "https://boards.greenhouse.io/acmelabs/jobs/1",
+        "title": "Backend Engineer",
+        "location": "New York, NY",
+        "remote_type": RemoteType.HYBRID,
+        "description_text": "Build APIs.",
+        "dedupe_key": "acme labs|backend engineer|new york, ny",
+        "description_hash": "a" * 64,
+        "status": JobStatus.NEW,
+        "is_active": True,
+    }
+    values.update(overrides)
+    return Job(**values)  # type: ignore[arg-type]
+
+
+def test_title_account_executive_fails(bank: ExperienceBank) -> None:
+    result = apply_rules(SampleJob(title="Senior Account Executive"), bank)
+    assert result.passed is False
+    assert result.rule == "title"
+
+
+def test_title_software_engineer_passes(bank: ExperienceBank) -> None:
+    result = apply_rules(SampleJob(title="Software Engineer, AI Platform"), bank)
+    assert result.passed is True
+
+
+def test_title_staff_engineer_fails(bank: ExperienceBank) -> None:
+    result = apply_rules(SampleJob(title="Staff Engineer"), bank)
+    assert result.passed is False
+    assert result.rule == "title"
+
+
+def test_title_intern_is_whole_word(bank: ExperienceBank) -> None:
+    result = apply_rules(SampleJob(title="Software Engineer, Internal Tools"), bank)
+    assert result.passed is True
+
+
+def test_location_remote_us_and_nyc_or_remote_pass(bank: ExperienceBank) -> None:
+    remote = apply_rules(
+        SampleJob(title="Backend Engineer", location="Remote (US)", remote_type=RemoteType.REMOTE),
+        bank,
+    )
+    mixed = apply_rules(
+        SampleJob(
+            title="Backend Engineer", location="NYC or Remote", remote_type=RemoteType.REMOTE
+        ),
+        bank,
+    )
+    bare = apply_rules(
+        SampleJob(title="Backend Engineer", location="Remote", remote_type=RemoteType.REMOTE),
+        bank,
+    )
+    assert remote.passed and mixed.passed and bare.passed
+
+
+def test_location_princeton_fails_for_nyc_only(bank: ExperienceBank) -> None:
+    nyc_only = bank.model_copy(
+        update={"preferences": bank.preferences.model_copy(update={"locations": ["New York"]})}
+    )
+    result = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            location="on-site Princeton",
+            remote_type=RemoteType.ONSITE,
+        ),
+        nyc_only,
+    )
+    assert result.passed is False
+    assert result.rule == "location"
+
+
+def test_exclude_phrase_fails(bank: ExperienceBank) -> None:
+    result = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            description_text="Active clearance required for this role.",
+        ),
+        bank,
+    )
+    assert result.passed is False
+    assert result.rule == "exclude_phrases"
+
+
+def test_sponsorship_refusal_passes_for_citizen(bank: ExperienceBank) -> None:
+    result = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            description_text="We will not sponsor visas.",
+        ),
+        bank,
+    )
+    assert result.passed is True
+
+
+def test_years_rules(bank: ExperienceBank) -> None:
+    too_many = apply_rules(
+        SampleJob(title="Backend Engineer", description_text="Requires 8+ years of experience."),
+        bank,
+    )
+    ranged = apply_rules(
+        SampleJob(
+            title="Backend Engineer", description_text="Looking for 3–5 years of experience."
+        ),
+        bank,
+    )
+    preferred = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            description_text="5+ years preferred, or equivalent experience.",
+        ),
+        bank,
+    )
+    assert too_many.passed is False
+    assert too_many.rule == "seniority"
+    assert ranged.passed is True
+    assert preferred.passed is True
+
+
+def test_salary_below_floor_fails(bank: ExperienceBank) -> None:
+    prefs = bank.preferences.model_copy(update={"min_base_salary": 100_000})
+    paid = bank.model_copy(update={"preferences": prefs})
+    result = apply_rules(SampleJob(title="Backend Engineer", salary_max=90_000), paid)
+    hourly = apply_rules(SampleJob(title="Backend Engineer", salary_max=80), paid)
+    unknown = apply_rules(SampleJob(title="Backend Engineer", salary_max=None), paid)
+    assert result.passed is False
+    assert result.rule == "salary"
+    assert hourly.passed is True
+    assert unknown.passed is True
+
+
+@pytest.mark.db
+def test_three_locations_leave_one_canonical(db_session: Session, bank: ExperienceBank) -> None:
+    jobs = [
+        make_job(source_job_id="ny", location="New York, NY", dedupe_key="acme|eng|ny"),
+        make_job(source_job_id="remote", location="Remote (US)", dedupe_key="acme|eng|remote"),
+        make_job(source_job_id="sf", location="Remote", dedupe_key="acme|eng|sf"),
+    ]
+    db_session.add_all(jobs)
+    db_session.flush()
+
+    result = run_filters(db_session, bank)
+
+    statuses = {job.source_job_id: job.status for job in jobs}
+    assert result.passed == 1
+    assert result.duplicate == 2
+    assert list(statuses.values()).count(JobStatus.NEW) == 1
+    assert list(statuses.values()).count(JobStatus.DUPLICATE) == 2
+    canonical = next(job for job in jobs if job.status == JobStatus.NEW)
+    for job in jobs:
+        if job is canonical:
+            continue
+        assert job.canonical_job_id == canonical.id
+
+
+@pytest.mark.db
+def test_filtered_jobs_store_rule_reason(db_session: Session, bank: ExperienceBank) -> None:
+    job = make_job(title="Senior Account Executive", source_job_id="sales")
+    db_session.add(job)
+    db_session.flush()
+
+    run_filters(db_session, bank)
+
+    assert job.status == JobStatus.FILTERED_OUT
+    assert job.status_reason is not None
+    assert job.status_reason.startswith("title:")
+
+
+@pytest.mark.db
+def test_refilter_returns_jobs_to_new(db_session: Session, bank: ExperienceBank) -> None:
+    job = make_job(title="Backend Engineer", source_job_id="keep")
+    db_session.add(job)
+    db_session.flush()
+    job.status = JobStatus.FILTERED_OUT
+    job.status_reason = "title: old"
+    db_session.flush()
+
+    result = run_filters(db_session, bank, refilter=True)
+
+    assert result.refiltered == 1
+    assert job.status == JobStatus.NEW
+
+
+@pytest.mark.db
+def test_dry_run_cli_prints_rule_counts(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = make_job(title="Senior Account Executive", source_job_id="cli-sales")
+    db_session.add(job)
+    db_session.flush()
+
+    @contextmanager
+    def fake_scope():
+        yield db_session
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://u:p@localhost:5432/db")
+    monkeypatch.setenv("PROFILE_PATH", str(EXAMPLE_PATH))
+    monkeypatch.setattr("talent_radar.cli.session_scope", fake_scope)
+
+    result = runner.invoke(app, ["score", "--dry-run"])
+    get_settings.cache_clear()
+
+    assert result.exit_code == 0
+    assert "score dry-run" in result.output
+    assert "title" in result.output
+    assert job.status == JobStatus.NEW

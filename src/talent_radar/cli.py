@@ -103,9 +103,24 @@ def profile_check() -> None:
 
 
 @app.command()
-def score() -> None:
-    """Filter new jobs and score them against the experience bank."""
-    _not_implemented()
+def score(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show filter counts without saving."),
+    refilter: bool = typer.Option(
+        False, "--refilter", help="Move filtered-out jobs back to new and re-run filters."
+    ),
+) -> None:
+    """Apply hard filters to new jobs. LLM scoring arrives in S5.4."""
+    from talent_radar.pipeline.filters import format_filter_summary, run_filters
+    from talent_radar.profile import ProfileError, load_profile
+
+    try:
+        bank = load_profile()
+    except ProfileError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    with session_scope() as session:
+        result = run_filters(session, bank, dry_run=dry_run, refilter=refilter)
+    typer.echo(format_filter_summary(result))
 
 
 @app.command()

@@ -55,9 +55,10 @@ Implemented commands:
 - `uv run talent-radar ingest` — import the seed watchlist and pull jobs from Greenhouse, Lever, and Ashby boards.
 - `uv run talent-radar detect-ats <url>` — detect a company's ATS from a careers or board URL and print a YAML snippet for `config/companies.yaml`. Prints `unknown / unsupported ATS` when no supported board is found.
 - `uv run talent-radar profile check` — validate `PROFILE_PATH` (default `profile/experience_bank.yaml`) and print a short summary. Copy `profile/experience_bank.example.yaml` to that path before the first check.
+- `uv run talent-radar score [--dry-run] [--refilter]` — apply hard filters to active `new` jobs and group the same role posted in several locations. `--dry-run` prints counts without saving. LLM scoring is not implemented yet.
 
 The experience bank schema lives in `talent_radar.profile`. Tests load `profile/experience_bank.example.yaml`, never the real file.
 
-The LLM client is a library used by later commands (`score`, `tailor`, …). It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
+The LLM client is a library used by later commands (`tailor`, and scoring in S5.4). It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
 
 Tests marked `live` (real network or LLM calls) are skipped by default. Run them with `uv run pytest --run-live`.

@@ -278,6 +278,7 @@ Cheap checks that run before any LLM call, driven by `preferences`:
 - **Title:** must contain a `title_include` keyword and no `title_exclude` keyword. This removes the many non-engineering roles on company boards and is the biggest cost saver.
 - **Location / remote fit**, **clearance or other `exclude_phrases`**, **sponsorship-only**.
 - **Seniority:** explicit title words (Staff, Principal, …) or an explicit "N+ years" with N above `max_years_required`.
+- **Salary:** drop a job only when posted `salary_max` is at least 20,000 and below `min_base_salary`. Missing pay, a max under 20,000, or a null floor lets the job pass.
 
 Filters are **conservative**: when a rule is unsure (e.g. "3–5 years", a vague location), the job passes and the LLM decides. Record the reason for every job filtered out. The digest shows how many jobs each rule dropped, and the fit eval samples filtered-out jobs to catch rules that are too aggressive.
 
