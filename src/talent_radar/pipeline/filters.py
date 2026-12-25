@@ -19,17 +19,34 @@ from talent_radar.pipeline.dedupe import normalize_dedupe_part
 from talent_radar.profile import ExperienceBank, Person, Preferences
 
 SALARY_HOURLY_GUARD = 20_000
+# Soft wording ("you might thrive if you have 5+ years") excuses this many years over the max.
+SOFT_YEARS_MARGIN = 1
 
-_NON_US_REMOTE = re.compile(
-    r"\b(eu|europe|emea|uk|united kingdom|canada|india|latam|apac|australia|germany|ireland)\b",
-    re.IGNORECASE,
-)
 _REMOTE_US = re.compile(
     r"remote[\s\-]*\(?\s*(us|usa|u\.s\.a?\.?|united states)\s*\)?"
     r"|(us|usa|united states)[\s\-]*remote",
     re.IGNORECASE,
 )
-_BARE_REMOTE = re.compile(r"\bremote\b", re.IGNORECASE)
+# Words that name no particular place. A location made only of these is too vague to reject.
+_VAGUE_LOCATION = re.compile(
+    r"\bu\.s\.(?:a\.?)?"
+    r"|\b(?:n/?a|tbd|tba|remote|friendly|travel|required|hybrid|on[\s-]?site|in[\s-]?office"
+    r"|offices?|hq|headquarters|anywhere|flexible|various|multiple|locations?|distributed"
+    r"|global|worldwide|nationwide|united states(?: of america)?|usa?|usca|north america"
+    r"|americas|east|west|central|coast|within|the|only|based|work|from|home)\b",
+    re.IGNORECASE,
+)
+_LETTER = re.compile(r"[^\W\d_]")
+# "or"/"and" stay lowercase so "Portland, OR" and "US-OR-Remote" (Oregon) are not split.
+_LOCATION_SEPARATOR = re.compile(r"[|;/&]|\s+(?:or|and)\s+")
+# "CA" is California in "Menlo Park, CA" and "US-CA-Menlo Park", but Canada in
+# "CA-Ontario-Toronto" and "Toronto, CA". Ontario is left out: it is also a California city.
+_CALIFORNIA_CODE = re.compile(r"\bus-ca\b|(?<!-)\bca\b(?!-)", re.IGNORECASE)
+_CANADIAN_PLACE = re.compile(
+    r"\b(canada|toronto|vancouver|montr[eé]al|ottawa|calgary|edmonton|waterloo|qu[eé]bec"
+    r"|british columbia|alberta)\b",
+    re.IGNORECASE,
+)
 _YEARS_PLUS = re.compile(
     r"\b(\d+)\s*\+\s*(?:years?|yrs?)\b",
     re.IGNORECASE,
@@ -42,6 +59,24 @@ _PREFERRED_NEAR = re.compile(
     r"preferred|or equivalent|a plus|nice to have|bonus",
     re.IGNORECASE,
 )
+# Section lead-ins, used to tell how firmly a bulleted "N+ years" is meant.
+_OPTIONAL_SECTION = re.compile(
+    r"strong candidates (?:may|might)|preferred (?:qualifications|experience|skills)"
+    r"|nice[\s-]to[\s-]haves?|bonus",
+    re.IGNORECASE,
+)
+_SOFT_SECTION = re.compile(
+    r"\bideally\b|thrive in this role|(?:may|might) be a (?:\w+ )?fit"
+    r"|(?:might look|looks?) (?:something )?like",
+    re.IGNORECASE,
+)
+_FIRM_SECTION = re.compile(
+    r"requirements?|qualifications?|required|must[\s-]haves?|responsibilities"
+    r"|what you (?:have|need|bring)|what you'll (?:need|bring|do)"
+    r"|what we(?:'re)? (?:look|require)|who you are|about you|in this role",
+    re.IGNORECASE,
+)
+_SECTION_MAX_CHARS = 80
 _NO_SPONSORSHIP = re.compile(
     r"no(?:t)?\s+(?:visa\s+)?sponsorship|will not sponsor|unable to sponsor|"
     r"cannot sponsor|sponsorship is not available|without sponsorship",
@@ -58,16 +93,21 @@ _CITIZEN_REQUIRED = re.compile(
 
 # Extra labels that count as a match for a preference entry.
 _LOCATION_ALIASES: dict[str, tuple[str, ...]] = {
-    "new york": ("new york", "nyc", "brooklyn", "manhattan", "queens"),
+    # Bare "NY" is left out: "Buffalo, NY" is New York State, not New York City.
+    "new york": ("new york", "nyc", "brooklyn", "manhattan", "queens", "bronx", "ny office"),
     "remote-us": ("remote-us", "remote us"),
     "miami": ("miami",),
     "south florida": (
         "south florida",
         "fort lauderdale",
+        "ft lauderdale",
+        "ft. lauderdale",
         "boca raton",
         "west palm beach",
         "palm beach",
         "coral gables",
+        "doral",
+        "aventura",
         "hollywood, fl",
         "hollywood fl",
     ),
@@ -86,28 +126,24 @@ _LOCATION_ALIASES: dict[str, tuple[str, ...]] = {
         "irvine",
         "sacramento",
         "bay area",
+        "silicon valley",
+        "menlo park",
+        "redwood city",
+        "san mateo",
+        "foster city",
+        "burlingame",
+        "san bruno",
+        "cupertino",
+        "fremont",
+        "berkeley",
+        "emeryville",
+        "santa monica",
+        "culver city",
+        "el segundo",
+        "pasadena",
+        "costa mesa",
     ),
 }
-
-# Places we can recognise well enough to reject when they are not preferred.
-_KNOWN_OTHER_PLACES = (
-    "princeton",
-    "seattle",
-    "austin",
-    "boston",
-    "denver",
-    "atlanta",
-    "dallas",
-    "houston",
-    "philadelphia",
-    "washington",
-    "london",
-    "toronto",
-    "berlin",
-    "paris",
-    "dublin",
-    "amsterdam",
-)
 
 
 class FilterableJob(Protocol):
@@ -163,8 +199,10 @@ def rule_title(job: FilterableJob, preferences: Preferences, person: Person) -> 
     title = job.title
     if not any(_contains_phrase(title, keyword) for keyword in preferences.title_include):
         return RuleResult("title", False, "missing title_include keyword")
+    # Wanted phrases are set aside first, so excluding "staff" keeps "Member of Technical Staff".
+    remainder = _remove_phrases(title, preferences.title_include)
     for keyword in preferences.title_exclude:
-        if _contains_phrase(title, keyword):
+        if _contains_phrase(remainder, keyword):
             return RuleResult("title", False, f"excluded title keyword {keyword!r}")
     return RuleResult("title", True, "title matches")
 
@@ -175,22 +213,11 @@ def rule_location(job: FilterableJob, preferences: Preferences, person: Person) 
     if not location:
         return RuleResult("location", True, "location unknown")
 
-    lowered = location.lower()
-    if _matches_preference(lowered, preferences.locations):
+    if _matches_preference(location, preferences.locations):
         return RuleResult("location", True, "location matches preferences")
-
-    remoteish = job.remote_type == RemoteType.REMOTE or bool(_BARE_REMOTE.search(location))
-    if remoteish:
-        if _NON_US_REMOTE.search(location) and not _REMOTE_US.search(location):
-            if _has_remote_us(preferences.locations):
-                return RuleResult("location", False, "remote role is outside the US")
-            return RuleResult("location", True, "non-US remote left for the LLM")
-        # Bare "Remote" and Remote-US forms pass.
-        return RuleResult("location", True, "remote location accepted")
-
-    if _known_other_place(lowered, preferences.locations):
-        return RuleResult("location", False, f"location {location!r} is outside preferences")
-    return RuleResult("location", True, "location unclear")
+    if _is_vague_location(location):
+        return RuleResult("location", True, "location is remote or names no specific place")
+    return RuleResult("location", False, f"location {location!r} is outside preferences")
 
 
 def rule_exclude_phrases(
@@ -226,6 +253,11 @@ def rule_seniority(job: FilterableJob, preferences: Preferences, person: Person)
             continue
         window = text[max(0, match.start() - 40) : match.end() + 40]
         if _PREFERRED_NEAR.search(window) or _YEARS_RANGE.search(window):
+            continue
+        firmness = _section_firmness(text, match.start())
+        if firmness == "optional":
+            continue
+        if firmness == "soft" and years <= preferences.max_years_required + SOFT_YEARS_MARGIN:
             continue
         return RuleResult(
             "seniority",
@@ -365,12 +397,41 @@ def _group_location_duplicates(jobs: list[Job], *, dry_run: bool) -> int:
     return duplicates
 
 
-def _contains_phrase(text: str, phrase: str) -> bool:
-    parts = [re.escape(part) for part in phrase.lower().split() if part]
+def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
+    parts = [re.escape(part) for part in phrase.split()]
     if not parts:
-        return False
-    pattern = r"\b" + r"\s+".join(parts) + r"\b"
-    return re.search(pattern, text.lower()) is not None
+        return None
+    return re.compile(r"\b" + r"\s+".join(parts) + r"\b", re.IGNORECASE)
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    pattern = _phrase_pattern(phrase)
+    return pattern is not None and pattern.search(text) is not None
+
+
+def _remove_phrases(text: str, phrases: list[str]) -> str:
+    """Drop multi-word phrases from `text`; single words are left alone."""
+    for phrase in phrases:
+        pattern = _phrase_pattern(phrase)
+        if pattern is not None and len(phrase.split()) > 1:
+            text = pattern.sub(" ", text)
+    return text
+
+
+def _section_firmness(text: str, position: int) -> str:
+    """Return `optional`, `soft` or `firm` from the closest lead-in at or above `position`."""
+    before = text[:position].replace("\u2019", "'")
+    for index, line in enumerate(reversed(before.split("\n"))):
+        # Index 0 is the sentence holding the match, so any length counts there.
+        if index > 0 and len(line) > _SECTION_MAX_CHARS:
+            continue
+        if _OPTIONAL_SECTION.search(line):
+            return "optional"
+        if _SOFT_SECTION.search(line):
+            return "soft"
+        if _FIRM_SECTION.search(line):
+            return "firm"
+    return "firm"
 
 
 def _preference_aliases(preference: str) -> tuple[str, ...]:
@@ -380,31 +441,33 @@ def _preference_aliases(preference: str) -> tuple[str, ...]:
 
 
 def _matches_preference(location: str, preferences: list[str]) -> bool:
+    lowered = location.lower()
     for preference in preferences:
         for alias in _preference_aliases(preference):
             if alias in {"remote-us", "remote us"}:
-                if _REMOTE_US.search(location):
+                if _REMOTE_US.search(lowered):
                     return True
                 continue
-            if re.search(rf"\b{re.escape(alias)}\b", location):
+            if re.search(rf"\b{re.escape(alias)}\b", lowered):
                 return True
-        if preference.strip().lower() in {"california"} and re.search(r"\bca\b", location):
+        if preference.strip().lower() == "california" and _mentions_california_code(location):
             return True
     return False
 
 
-def _has_remote_us(preferences: list[str]) -> bool:
-    return any(item.strip().lower() in {"remote-us", "remote us"} for item in preferences)
-
-
-def _known_other_place(location: str, preferences: list[str]) -> bool:
-    preferred = " ".join(
-        alias for preference in preferences for alias in _preference_aliases(preference)
+def _mentions_california_code(location: str) -> bool:
+    return any(
+        _CALIFORNIA_CODE.search(part) and not _CANADIAN_PLACE.search(part)
+        for part in _LOCATION_SEPARATOR.split(location)
     )
-    for place in _KNOWN_OTHER_PLACES:
-        if re.search(rf"\b{re.escape(place)}\b", location) and place not in preferred:
-            return True
-    return False
+
+
+def _is_vague_location(location: str) -> bool:
+    """True when the location, or one of its alternatives, names no specific place."""
+    parts = [location, *_LOCATION_SEPARATOR.split(location)]
+    return any(
+        part.strip() and not _LETTER.search(_VAGUE_LOCATION.sub(" ", part)) for part in parts
+    )
 
 
 def _person_needs_sponsorship(person: Person) -> bool:

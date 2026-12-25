@@ -7,7 +7,7 @@ How Talent Radar works **as built**, covering epics E1–E5. Read this before ex
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-24 (after S5.3). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-24 (after the S5.3 filter fixes). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -270,10 +270,11 @@ A skill's tier is the strongest evidence tier (`professional` > `personal` > `ac
 
 ### Hard filters
 
-`run_filters()` loads active `new` jobs and applies rules in this order: title, location, `exclude_phrases`, sponsorship, seniority, salary. The first failure wins. Failures become `filtered_out` with `status_reason` = `rule: reason`. Rules are conservative: an unclear location, a years range, or a missing salary lets the job through.
+`run_filters()` loads active `new` jobs and applies rules in this order: title, location, `exclude_phrases`, sponsorship, seniority, salary. The first failure wins. Failures become `filtered_out` with `status_reason` = `rule: reason`. Rules are conservative: a years range, a missing salary, or a location that names no specific place lets the job through.
 
-- Title keywords match whole words or phrases, so `intern` does not catch `Internal`.
-- Location uses `preferences.locations`. Bare `Remote` passes. Explicit non-US remote fails when `Remote-US` is preferred. A known other city such as Princeton fails.
+- Title keywords match whole words or phrases, so `intern` does not catch `Internal`. A multi-word `title_include` phrase is removed before `title_exclude` runs, so excluding `staff` still keeps `Member of Technical Staff`.
+- Location uses `preferences.locations`. A named place that matches none of them fails, including Stockholm, Singapore and Bellevue. Bare `Remote`, `United States`, `N/A` and blank pass. `CA` counts as California in `Menlo Park, CA` and `US-CA-Menlo Park`, and as Canada in `Toronto, CA` and `CA-Ontario-Toronto`. Bare `NY` does not count as New York City.
+- Years: `8+ years` in a requirements section fails when `max_years_required` is 4. A range, "preferred", or "or equivalent" passes. Soft lead-ins such as "ideally" or "you might thrive" let a requirement one year over the max pass.
 - Salary drops a job only when `salary_max` is at least 20,000 and below `min_base_salary`. A max under 20,000 is treated as unknown, because Greenhouse hourly pay can be stored as if it were annual.
 - After filtering, jobs with the same company and normalized title are grouped. The earliest `first_seen_at` stays `new`; the others become `duplicate`.
 

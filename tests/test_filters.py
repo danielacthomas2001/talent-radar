@@ -94,6 +94,88 @@ def test_location_remote_us_and_nyc_or_remote_pass(bank: ExperienceBank) -> None
     assert remote.passed and mixed.passed and bare.passed
 
 
+def _with_locations(bank: ExperienceBank, locations: list[str]) -> ExperienceBank:
+    return bank.model_copy(
+        update={"preferences": bank.preferences.model_copy(update={"locations": locations})}
+    )
+
+
+def test_named_place_outside_preferences_fails(bank: ExperienceBank) -> None:
+    prefs = _with_locations(
+        bank, ["New York", "Remote-US", "Miami", "South Florida", "Chicago", "California"]
+    )
+    for location in ("Stockholm HQ", "Singapore", "US-WA-Bellevue", "Buffalo, NY"):
+        result = apply_rules(
+            SampleJob(title="Backend Engineer", location=location, remote_type=RemoteType.ONSITE),
+            prefs,
+        )
+        assert result.passed is False, location
+        assert result.rule == "location"
+
+
+def test_vague_and_us_locations_pass(bank: ExperienceBank) -> None:
+    for location in ("United States", "N/A", "Remote, USA", "United States (Remote)"):
+        result = apply_rules(
+            SampleJob(title="Backend Engineer", location=location, remote_type=RemoteType.REMOTE),
+            bank,
+        )
+        assert result.passed is True, location
+
+
+def test_california_code_is_not_canada(bank: ExperienceBank) -> None:
+    prefs = _with_locations(bank, ["California"])
+    menlo = apply_rules(
+        SampleJob(title="Backend Engineer", location="US-CA-Menlo Park"),
+        prefs,
+    )
+    toronto = apply_rules(
+        SampleJob(title="Backend Engineer", location="Toronto, CA"),
+        prefs,
+    )
+    ontario = apply_rules(
+        SampleJob(title="Backend Engineer", location="CA-Ontario-Toronto"),
+        prefs,
+    )
+    assert menlo.passed is True
+    assert toronto.passed is False
+    assert ontario.passed is False
+
+
+def test_member_of_technical_staff_is_not_dropped_as_staff(bank: ExperienceBank) -> None:
+    prefs = bank.preferences.model_copy(
+        update={
+            "title_include": [*bank.preferences.title_include, "member of technical staff"],
+            "title_exclude": [*bank.preferences.title_exclude, "staff"],
+        }
+    )
+    staff_bank = bank.model_copy(update={"preferences": prefs})
+    kept = apply_rules(SampleJob(title="Member of Technical Staff, Systems"), staff_bank)
+    dropped = apply_rules(SampleJob(title="Staff Software Engineer"), staff_bank)
+    assert kept.passed is True
+    assert dropped.passed is False
+    assert dropped.rule == "title"
+
+
+def test_soft_five_years_passes_and_firm_five_fails(bank: ExperienceBank) -> None:
+    soft = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            description_text="You might thrive in this role if you have 5+ years of experience.",
+        ),
+        bank,
+    )
+    firm = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            description_text="Requirements\n5+ years of experience as a software engineer.",
+        ),
+        bank,
+    )
+    assert soft.passed is True
+    assert firm.passed is False
+    assert firm.rule == "seniority"
+
+
 def test_location_princeton_fails_for_nyc_only(bank: ExperienceBank) -> None:
     nyc_only = bank.model_copy(
         update={"preferences": bank.preferences.model_copy(update={"locations": ["New York"]})}
