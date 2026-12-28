@@ -14,6 +14,8 @@ from pydantic import BaseModel, TypeAdapter
 from talent_radar.config import ConfigError, Settings
 
 DEFAULT_MAX_TOKENS = 4096
+# What pipeline runs use. Thinking counts towards it, and fit assessments have used over 3,900.
+PIPELINE_MAX_TOKENS = 8192
 
 # Any other stop reason means the output is cut off, refused, or otherwise unusable.
 _COMPLETE_STOP_REASONS = {"end_turn", "stop_sequence"}
@@ -159,7 +161,9 @@ def build_provider(settings: Settings) -> LLMProvider:
         )
     if settings.llm_api_key is None:
         raise ConfigError("LLM_API_KEY is required to call the LLM. Set it in .env.")
-    return AnthropicProvider(api_key=settings.llm_api_key.get_secret_value())
+    return AnthropicProvider(
+        api_key=settings.llm_api_key.get_secret_value(), max_tokens=PIPELINE_MAX_TOKENS
+    )
 
 
 def _usage_from(response: Any) -> TokenUsage:

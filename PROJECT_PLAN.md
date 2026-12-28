@@ -194,7 +194,7 @@ Discovery finds **companies**, not jobs. Matching openings still come from the G
   - `description_hash`: hash of the cleaned description (detects edited postings).
   - `status_reason`: why a job was filtered out or errored.
   - `embedding` (vector) is **not** added in v1. It arrives with M4 in its own migration, with a dimension fixed to the chosen embedding model.
-- **assessments**: id, job_id, model, prompt_version, fit_score, decision, matches (json), gaps (json), red_flags (json), level_estimate, reasoning, created_at, tokens_in, tokens_out, cost_usd
+- **assessments**: id, job_id, model, prompt_version, fit_score, decision, evidence (json), decision_reasons (json), matches (json), gaps (json), red_flags (json), level_estimate, reasoning, created_at, tokens_in, tokens_out, cost_usd
 - **drafts**: id, job_id, type (resume | outreach), content (json), rendered_path, verifier_report (json), status (draft | approved | rejected), rejection_reason, human_edited (bool), overrides (json: sentences I force-approved and why), created_at, updated_at
 - **applications**: id, job_id, applied_at, channel, contact_name, last_contact_at, next_follow_up_at, notes, created_at, updated_at
 - **runs**: id, kind (ingest | score | digest | run | discover), started_at, finished_at, counts (json), errors (json), total_cost_usd
@@ -288,12 +288,14 @@ Filters are **conservative**: when a rule is unsure (e.g. "3–5 years", a vague
 **Scoring order:** when the budget may run out mid-run, score jobs from higher-`priority` companies first, then by `posted_at` / `first_seen_at` (newest first). Pinned and recently matched companies should already be done if scoring stops early.
 
 ### [4] Fit assessment (LLM, structured output)
+The model reports evidence only. Code checks it, then computes `fit_score` (0–100) and `decision` (apply | maybe | skip), so weights and cutoffs can change without paying to re-score. The rules are described in `ARCHITECTURE.md`.
 ```python
-class JobAssessment(BaseModel):
-    fit_score: int                      # 0–100
-    decision: Literal["apply", "maybe", "skip"]
-    matches: list[Match]                # requirement → experience_bank fact IDs
-    gaps: list[str]
+class JobEvidence(BaseModel):
+    requirements: list[Requirement]     # must/nice, met/partial/missing, experience_bank fact IDs
+    years_requested: int | None
+    blockers: list[Blocker]             # kind + a quote that must appear in the posting
+    role_family: RoleFamily
+    public_sector: bool
     red_flags: list[str]                # e.g. "actually senior", "on-site 5 days"
     level_estimate: Literal["intern", "new_grad", "junior", "mid", "senior+"]
     reasoning: str                      # 2–4 sentences

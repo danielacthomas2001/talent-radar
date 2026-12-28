@@ -1,0 +1,348 @@
+"""Score jobs that passed the hard filters against the experience bank (S5.4).
+
+The LLM collects evidence, `fit.py` checks it and computes the score. Every job is committed on
+its own, so a crash loses at most one job and never the record of money already spent.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from talent_radar.config import ConfigError, Settings
+from talent_radar.db.models import (
+    Assessment,
+    Company,
+    FitDecision,
+    Job,
+    JobStatus,
+    Run,
+    RunKind,
+)
+from talent_radar.db.repository import transition_status
+from talent_radar.llm.call_log import CallRecord, DbCallLogger
+from talent_radar.llm.client import BudgetExceeded, LLMClient, LLMOutputError, build_llm_client
+from talent_radar.llm.prompts import LoadedPrompt, PromptError, load_prompt
+from talent_radar.pipeline.filters import _matches_preference
+from talent_radar.pipeline.fit import FitResult, JobEvidence, check_evidence, score_evidence
+from talent_radar.profile import ExperienceBank
+
+logger = logging.getLogger(__name__)
+
+# Divides the prompt file into the part shared by every job (cached) and the per-job part.
+JOB_MARKER = "<!-- job -->"
+# Provider failures in a row (network, rate limit, bad key) before the run gives up.
+MAX_PROVIDER_FAILURES = 3
+
+
+@dataclass(frozen=True)
+class AssessPrompt:
+    """The rendered prefix every job shares, and the template for one job."""
+
+    system: str
+    job: LoadedPrompt
+
+    @property
+    def version(self) -> str:
+        return self.job.prompt_version
+
+
+@dataclass(frozen=True)
+class ScoredJob:
+    job_id: int
+    company: str
+    title: str
+    url: str
+    fit: FitResult
+
+
+@dataclass
+class ScoreRunResult:
+    pending: int = 0
+    errored: int = 0
+    provider_failures: int = 0
+    remaining: int = 0
+    cost_usd: Decimal = Decimal(0)
+    stopped: str | None = None  # why the run ended early
+    budget_reached: bool = False
+    scored: list[ScoredJob] = field(default_factory=list)
+    errors: list[dict[str, Any]] = field(default_factory=list)
+    run_id: int | None = None
+
+    def counts(self) -> dict[str, int]:
+        decisions = {
+            decision.value: sum(item.fit.decision == decision for item in self.scored)
+            for decision in FitDecision
+        }
+        return {
+            "to_score": self.pending,
+            "scored": len(self.scored),
+            **decisions,
+            "errored": self.errored,
+            "provider_failures": self.provider_failures,
+            "remaining": self.remaining,
+            "budget_reached": int(self.budget_reached),
+        }
+
+
+class _TrackingCallLogger(DbCallLogger):
+    """Also keeps this run's records, because the client returns only the parsed answer."""
+
+    def __init__(self, session: Session) -> None:
+        super().__init__(session)
+        self.records: list[CallRecord] = []
+
+    def log(self, record: CallRecord) -> None:
+        super().log(record)
+        self.records.append(record)
+
+
+def build_assess_prompt(
+    bank: ExperienceBank, *, today: date | None = None, prompt: LoadedPrompt | None = None
+) -> AssessPrompt:
+    loaded = prompt if prompt is not None else load_prompt("assess")
+    # Split before filling anything in, so text from a posting can't move the boundary.
+    shared, marker, per_job = loaded.text.partition(JOB_MARKER)
+    if not marker:
+        raise PromptError(f"Prompt {loaded.prompt_version} needs a {JOB_MARKER} line")
+
+    history = [f"- {item.title}, {item.company} ({item.dates})" for item in bank.experience]
+    history += [f"- {item.degree}, {item.school} ({item.dates})" for item in bank.education]
+    system = replace(loaded, text=shared).render(
+        today=(today or date.today()).isoformat(),
+        location=bank.person.location,
+        work_authorization=bank.person.work_authorization,
+        target_roles=", ".join(bank.preferences.target_roles) or "not specified",
+        history="\n".join(history),
+        facts="\n".join(f"{fact.id} [{fact.tier.value}] {fact.text}" for fact in bank.all_facts()),
+        skills="\n".join(
+            f"- {skill.name}: {', '.join(skill.evidence) or 'no supporting facts'}"
+            for skill in bank.skills
+        ),
+    )
+    return AssessPrompt(system=system.strip(), job=replace(loaded, text=per_job.strip()))
+
+
+def assess_job(
+    client: LLMClient,
+    prompt: AssessPrompt,
+    bank: ExperienceBank,
+    job: Job,
+    locations: list[str],
+    *,
+    run_id: int | None = None,
+) -> tuple[JobEvidence, FitResult]:
+    """Assess one job without touching the database."""
+    evidence = client.complete_structured(
+        prompt.job.render(
+            company=job.company_name,
+            title=job.title,
+            locations="; ".join(locations) or "not listed",
+            pay=_format_pay(job),
+            description=job.description_text,
+        ),
+        JobEvidence,
+        stage="assess",
+        system=prompt.system,
+        prompt_version=prompt.version,
+        job_id=job.id,
+        run_id=run_id,
+    )
+    checked = check_evidence(evidence, bank, f"{job.title}\n{job.description_text}")
+    preferred_city = bank.preferences.locations[:1]
+    in_city = any(_matches_preference(place, preferred_city) for place in locations)
+    return checked, score_evidence(checked, in_preferred_city=in_city)
+
+
+def reopen_errored(session: Session) -> int:
+    """Move `errored` jobs back to `new`, so the filters and scorer see them again."""
+    jobs = session.scalars(select(Job).where(Job.status == JobStatus.ERRORED)).all()
+    for job in jobs:
+        transition_status(job, JobStatus.NEW, reason="retry after error")
+    session.flush()
+    return len(jobs)
+
+
+def run_scoring(
+    session: Session,
+    settings: Settings,
+    bank: ExperienceBank,
+    *,
+    limit: int | None = None,
+    max_cost_usd: float | None = None,
+    rescore: bool = False,
+    run_id: int | None = None,
+) -> ScoreRunResult:
+    """Score active `new` jobs, best companies first. Run `run_filters()` before this.
+
+    `run_id` adds the results to an existing run (the filter step's). `rescore` also scores
+    jobs that already have an assessment, adding a new one and keeping the old.
+    """
+    calls = _TrackingCallLogger(session)
+    client = build_llm_client(settings, calls, max_cost_usd=max_cost_usd)
+    prompt = build_assess_prompt(bank)
+    model = settings.model_for_stage("assess")
+
+    run = session.get(Run, run_id) if run_id is not None else None
+    if run is None:
+        run = Run(kind=RunKind.SCORE, counts={}, errors=[])
+        session.add(run)
+        session.flush()
+    jobs = _jobs_to_score(session, rescore=rescore)
+    _mark_companies_matched(session, jobs)
+    result = ScoreRunResult(pending=len(jobs), run_id=run.id)
+    session.commit()
+
+    failures_in_a_row = 0
+    batch = jobs if limit is None else jobs[:limit]
+    for job in batch:
+        calls_before = len(calls.records)
+        try:
+            evidence, fit = assess_job(
+                client, prompt, bank, job, _all_locations(session, job), run_id=run.id
+            )
+        except BudgetExceeded as error:
+            result.budget_reached = True
+            result.stopped = str(error)
+            result.errors.append({"error": str(error)})
+            break
+        except LLMOutputError as error:
+            failures_in_a_row = 0
+            result.errored += 1
+            result.errors.append({"job_id": job.id, "error": str(error)})
+            # A failed re-score leaves the job's earlier assessment standing.
+            if job.status == JobStatus.NEW:
+                transition_status(job, JobStatus.ERRORED, reason=str(error))
+        except (ConfigError, SQLAlchemyError):
+            raise
+        except Exception as error:
+            # The provider failed, not this job, so it stays `new` for the next run.
+            failures_in_a_row += 1
+            result.provider_failures += 1
+            message = calls.records[-1].error if len(calls.records) > calls_before else None
+            message = message or type(error).__name__
+            result.errors.append({"job_id": job.id, "error": message})
+            logger.warning("scoring call failed", extra={"job_id": job.id, "error": message})
+            if failures_in_a_row >= MAX_PROVIDER_FAILURES:
+                result.stopped = f"{failures_in_a_row} LLM calls failed in a row: {message}"
+        else:
+            failures_in_a_row = 0
+            used = calls.records[calls_before:]
+            session.add(_to_assessment(job, evidence, fit, used, model, prompt.version))
+            if job.status == JobStatus.NEW:
+                transition_status(job, JobStatus.SCORED)
+            result.scored.append(ScoredJob(job.id, job.company_name, job.title, job.url, fit))
+        session.commit()
+        if result.stopped is not None:
+            break
+
+    result.remaining = result.pending - len(result.scored) - result.errored
+    result.cost_usd = sum((record.cost_usd for record in calls.records), Decimal(0))
+    run.counts = {**(run.counts or {}), **result.counts()}
+    run.errors = [*(run.errors or []), *result.errors]
+    run.total_cost_usd = (run.total_cost_usd or Decimal(0)) + result.cost_usd
+    run.finished_at = datetime.now(UTC)
+    session.commit()
+    return result
+
+
+def format_score_summary(result: ScoreRunResult, *, top: int = 20) -> str:
+    lines = ["fit scoring"]
+    lines.extend(f"  {name:<18} {count}" for name, count in result.counts().items())
+    lines.append(f"  {'cost':<18} ${result.cost_usd:.4f}")
+    if result.stopped:
+        lines.append(f"  stopped early: {result.stopped}")
+    order = [FitDecision.APPLY, FitDecision.MAYBE]
+    best = sorted(
+        (item for item in result.scored if item.fit.decision in order),
+        key=lambda item: (order.index(item.fit.decision), -item.fit.score),
+    )
+    if best:
+        lines.append("best matches")
+    for item in best[:top]:
+        note = f" ({'; '.join(item.fit.reasons)})" if item.fit.reasons else ""
+        lines.append(
+            f"  {item.fit.score:>3} {item.fit.decision.value:<6} "
+            f"#{item.job_id} {item.company}: {item.title}{note}"
+        )
+    return "\n".join(lines)
+
+
+def _jobs_to_score(session: Session, *, rescore: bool) -> list[Job]:
+    statuses = [JobStatus.NEW, JobStatus.SCORED] if rescore else [JobStatus.NEW]
+    return list(
+        session.scalars(
+            select(Job)
+            .outerjoin(Company, Job.company_id == Company.id)
+            .where(Job.status.in_(statuses), Job.is_active.is_(True))
+            .order_by(
+                Company.priority.desc().nulls_last(),
+                func.coalesce(Job.posted_at, Job.first_seen_at).desc(),
+                Job.id.asc(),
+            )
+        ).all()
+    )
+
+
+def _mark_companies_matched(session: Session, jobs: list[Job]) -> None:
+    ids = {job.company_id for job in jobs if job.company_id and job.status == JobStatus.NEW}
+    now = datetime.now(UTC)
+    for company in session.scalars(select(Company).where(Company.id.in_(ids))):
+        company.last_matched_at = now
+
+
+def _all_locations(session: Session, job: Job) -> list[str]:
+    """The job's location plus those of live postings grouped under it."""
+    others = session.scalars(
+        select(Job.location)
+        .where(
+            Job.canonical_job_id == job.id,
+            Job.status == JobStatus.DUPLICATE,
+            Job.is_active.is_(True),
+        )
+        .order_by(Job.id)
+    ).all()
+    return list(dict.fromkeys(place for place in [job.location, *others] if place))
+
+
+def _to_assessment(
+    job: Job,
+    evidence: JobEvidence,
+    fit: FitResult,
+    calls: list[CallRecord],
+    model: str,
+    prompt_version: str,
+) -> Assessment:
+    return Assessment(
+        job_id=job.id,
+        model=model,
+        prompt_version=prompt_version,
+        fit_score=fit.score,
+        decision=fit.decision,
+        decision_reasons=fit.reasons,
+        evidence=evidence.model_dump(mode="json"),
+        matches=[
+            {"requirement": item.text, "status": item.status, "fact_ids": item.fact_ids}
+            for item in evidence.requirements
+            if item.status != "missing"
+        ],
+        gaps=[item.text for item in evidence.requirements if item.status == "missing"],
+        red_flags=evidence.red_flags,
+        level_estimate=evidence.level_estimate,
+        reasoning=evidence.reasoning,
+        tokens_in=sum(call.tokens_in for call in calls),
+        tokens_out=sum(call.tokens_out for call in calls),
+        cost_usd=sum((call.cost_usd for call in calls), Decimal(0)),
+    )
+
+
+def _format_pay(job: Job) -> str:
+    amounts = [f"${value:,}" for value in (job.salary_min, job.salary_max) if value]
+    return " to ".join(amounts) or "not listed"

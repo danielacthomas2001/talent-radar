@@ -225,6 +225,9 @@ class Assessment(Base):
     prompt_version: Mapped[str] = mapped_column(String(64))
     fit_score: Mapped[int] = mapped_column(Integer)
     decision: Mapped[FitDecision] = mapped_column(str_enum(FitDecision, "decision"))
+    # What the model reported, after checks. Score and decision can be recomputed from it.
+    evidence: Mapped[Any | None] = mapped_column(JSONB)
+    decision_reasons: Mapped[Any | None] = mapped_column(JSONB)
     matches: Mapped[Any] = mapped_column(JSONB)
     gaps: Mapped[Any] = mapped_column(JSONB)
     red_flags: Mapped[Any] = mapped_column(JSONB)

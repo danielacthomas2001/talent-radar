@@ -7,7 +7,7 @@ How Talent Radar works **as built**, covering epics E1–E5. Read this before ex
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-28 (after the second round of S5.3 filter fixes). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-28 (after S5.4). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -15,13 +15,13 @@ Last checked against the code on 2026-12-28 (after the second round of S5.3 filt
 |---|---|---|
 | E1 Data model | Built | `db/` |
 | E2 Job ingestion | Built | `sources/`, `pipeline/ingest.py`, `pipeline/dedupe.py` |
-| E3 LLM foundation | Built, but **no command uses it yet** | `llm/`, `tests/fakes.py` |
+| E3 LLM foundation | Built. Used by `score` | `llm/`, `tests/fakes.py` |
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
-| E5 Profile, filters & scoring | **S5.1–S5.3 built**. Fit scoring (S5.4) is not started | `profile.py`, `pipeline/filters.py` |
+| E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check` and `score` (filters only). Every other command in `cli.py` prints "not implemented". `prompts/` is empty, and `notify/` and `render/` are placeholders. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+The working commands are `ingest`, `detect-ats`, `profile check` and `score`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `notify/` and `render/` are placeholders. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
 
 ## Overview
 
@@ -63,6 +63,9 @@ Solid lines are built. Dotted lines are planned.
 | Model prices | `config/llm_prices.yaml`, `llm/cost.py` |
 | Experience bank schema and loading | `profile.py`, `profile/experience_bank.example.yaml` |
 | Hard filters and location grouping | `pipeline/filters.py` |
+| What the model is asked about a job | `prompts/assess_v<N>.md` |
+| Score weights, cutoffs and apply / maybe / skip rules | `pipeline/fit.py` |
+| What a scoring run does | `pipeline/assess.py` |
 
 ### Shared foundations (E0)
 
@@ -91,13 +94,14 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 | `companies` | The watchlist. Unique on (`ats_type`, `ats_slug`) | Yes, by ingest |
 | `jobs` | One posting from one source. Unique on (`source`, `source_job_id`) | Yes, by ingest |
 | `runs` | One row per pipeline run, with counts and errors | Yes, by ingest |
-| `llm_calls` | One row per LLM attempt | By `DbCallLogger`, once a command uses it |
-| `assessments`, `drafts`, `applications`, `labels` | Scores, drafts, applications, eval labels | No (E5 onwards) |
+| `llm_calls` | One row per LLM attempt | Yes, by `score` |
+| `assessments` | Evidence, score and decision per scoring. Several rows per job after `--rescore` | Yes, by `score` |
+| `drafts`, `applications`, `labels` | Drafts, applications, eval labels | No (E6 onwards) |
 
 **Conventions**
 - Enum-like columns are `VARCHAR` with a `CHECK` constraint, and mostly `StrEnum`s in Python. Adding a value means changing the enum *and* writing a migration.
 - Timestamps are timezone-aware. Costs are `NUMERIC(12, 6)`.
-- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else.
+- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else, `0004` evidence and decision reasons on `assessments`.
 
 ### Job status
 
@@ -208,7 +212,7 @@ Provider errors, such as network failures, are logged and re-raised unchanged.
 
 - **Stages:** `extract`, `assess`, `tailor`, `verify`. Each uses `LLM_MODEL_<STAGE>`, falling back to `LLM_MODEL_DEFAULT`. Every model needs an entry in `config/llm_prices.yaml`.
 - **Provider:** Anthropic only. `LLM_PROVIDER=openai` and the `LLM_VERIFY_PROVIDER` / `LLM_VERIFY_API_KEY` settings exist but raise `ConfigError` when used.
-- **Budget:** checked before every attempt, retries included. The worst case assumes a full-length answer (4,096 tokens) and no cache hit. The day resets at local midnight.
+- **Budget:** checked before every attempt, retries included. The worst case assumes a full-length answer (8,192 tokens, thinking included) and no cache hit. The day resets at local midnight.
 - **Caching:** put text shared by many calls, such as the profile, in `system=`. It is sent first and marked for Anthropic's cache. Anything that varies per job goes in `prompt`.
 - **Logging:** `CallLogger` is passed in: `DbCallLogger` for real use, `MemoryCallLogger` in client tests. The API key is redacted from logged errors.
 - **Prompts:** `load_prompt("assess")` returns the highest version of `prompts/assess_v<N>.md`. `.render(**values)` fills the placeholders and fails if one is missing. Store `.prompt_version` (e.g. `assess_v1`) with results. Write literal braces as `{{` and `}}`.
@@ -244,7 +248,7 @@ No Hacker News code exists. This section is the plan from `BACKLOG.md` plus what
 
 ## E5: Profile, filters & scoring
 
-**S5.1–S5.3** are built: the experience bank, `profile check`, and hard filters. Fit scoring (S5.4) is not started. `talent-radar score` currently filters and groups jobs; it does not call an LLM.
+`talent-radar score` filters and groups new jobs, then scores the ones that pass.
 
 ### Experience bank
 
@@ -275,11 +279,43 @@ A skill's tier is the strongest evidence tier (`professional` > `personal` > `ac
 - Title keywords match whole words or phrases, so `intern` does not catch `Internal`. A multi-word `title_include` phrase is removed before `title_exclude` runs, so excluding `staff` still keeps `Member of Technical Staff`. Exclude `sales engineer`, not `sales`, or titles like `Forward Deployed Engineer (Post-Sales)` are lost.
 - Location uses `preferences.locations`. A named place that matches none of them fails, including Stockholm, Singapore and Bellevue. Bare `Remote`, `United States`, `N/A` and blank pass. `CA` counts as California in `Menlo Park, CA` and `US-CA-Menlo Park`, and as Canada in `Toronto, CA` and `CA-Ontario-Toronto`. Bare `NY` does not count as New York City.
 - Clearance fails only when it must already be held (`Active TS/SCI clearance`). "Or willing to obtain", a plus, or a "What we value" section passes. A profile whose `work_authorization` mentions a clearance skips the rule.
-- Years: `8+ years` in a requirements section fails when `max_years_required` is 4. A range, "preferred", or "or equivalent" passes. Soft lead-ins such as "ideally" or "you might thrive" let a requirement one year over the max pass. "15+ years ago" is ignored as company history.
+- Years: `8+ years` in a requirements section fails when `max_years_required` is 4. Only wording on the same line can soften it. A range, "preferred", or "or equivalent" passes. Soft lead-ins such as "ideally" or "you might thrive" let a requirement one year over the max pass. "15+ years ago" is ignored as company history.
 - Salary drops a job only when `salary_max` is at least 20,000 and below `min_base_salary`. A max under 20,000 is treated as unknown, because Greenhouse hourly pay can be stored as if it were annual.
 - After filtering, jobs with the same company, the same normalized title and similar descriptions (at least 0.85 by word) are grouped. The earliest `first_seen_at` stays `new`; the others become `duplicate`. A new posting also joins a matching job that is already scored and live, or that I acted on, so a city added later isn't scored again.
 
 `talent-radar score --dry-run` prints per-rule counts and writes nothing. `--refilter` moves active `filtered_out` jobs back to `new` first.
+
+### Fit scoring
+
+**The model reports evidence; code decides.** `run_scoring()` in `pipeline/assess.py` sends one job per call. The model returns `JobEvidence`: requirements (met / partial / missing, with fact IDs), years requested, blockers, role family, level and red flags. It is never asked for a score. `pipeline/fit.py` then does two things, with no LLM or database:
+
+1. **`check_evidence()`** drops what can't be traced. Unknown fact IDs go, and a requirement left with none becomes `missing`. `met` backed only by academic facts becomes `partial`. A blocker is ignored unless its quote is in the posting, and so is a number of years that isn't. A cited skill ID is replaced by its evidence facts.
+2. **`score_evidence()`** computes the score (0 to 100) and the decision.
+
+| Part of the score | Points |
+|---|---|
+| Requirements, weighted 3 for `must` and 1 for `nice`; `partial` counts half | up to 65 |
+| Role family | 0 to 20 |
+| Below senior level | 10 |
+| Open to the first city in `preferences.locations` | 5 |
+
+| Decision | When |
+|---|---|
+| `skip` | Any blocker; 6+ years; security, research, hardware, legal or IT support; score below 50 (below 70 at 5 years) |
+| At most `maybe` | 3 to 5 years, even if only preferred; senior in practice; infrastructure or identity; public sector |
+| `apply` | Score of 70 or more and none of the above |
+
+These rules and numbers are personal and live as constants in `fit.py`. They were set from 30 hand-labeled jobs, so treat them as provisional until the E7 eval. `assessments.evidence` keeps the checked evidence, so a new weight or cutoff can be applied without calling the model again (no command does this yet).
+
+**Run behavior**
+- Order: company `priority`, then newest `posted_at` (else `first_seen_at`). Jobs with no company come last.
+- Each job is committed on its own. Filter and scoring results share one `runs` row, including `total_cost_usd`.
+- `LLMOutputError` marks the job `errored`. `--retry-errored` moves those back to `new` before filtering.
+- `BudgetExceeded` ends the run and leaves the rest `new` (`counts.budget_reached`).
+- Provider failures (network, bad key) leave the job `new`. Three in a row end the run.
+- `--rescore` adds a new assessment and keeps the old one. If it fails, the job stays `scored`.
+
+The prompt file has two parts split by `<!-- job -->`. The first (instructions, facts, skills) is the same for every job and cached. The candidate's name is not sent. Scores vary between identical runs by about 6 points on average, so borderline jobs can change decision.
 
 ## Gotchas
 
@@ -291,7 +327,7 @@ Things that are easy to get wrong. Some are deliberate and some are limitations.
 
 **Budget**
 - `max_cost_usd` replaces the daily limit but is still compared with **everything spent today**. It is not a separate allowance for one run.
-- `runs.total_cost_usd` exists, but nothing fills it in yet.
+- Scoring reads today's spend from `llm_calls`, so calls made outside the pipeline aren't counted.
 
 **Ingest**
 - Deleting a company from `companies.yaml` doesn't stop it being polled. Changing its slug there creates a second company.

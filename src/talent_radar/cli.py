@@ -2,7 +2,7 @@
 
 import typer
 
-from talent_radar.config import get_settings
+from talent_radar.config import ConfigError, get_settings
 from talent_radar.db.session import session_scope
 from talent_radar.logging import configure_logging
 from talent_radar.pipeline.ingest import IngestResult, run_ingest
@@ -104,12 +104,26 @@ def profile_check() -> None:
 
 @app.command()
 def score(
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show filter counts without saving."),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show filter counts only. Saves nothing and makes no LLM calls."
+    ),
     refilter: bool = typer.Option(
         False, "--refilter", help="Move filtered-out jobs back to new and re-run filters."
     ),
+    limit: int | None = typer.Option(None, "--limit", min=0, help="Score at most N jobs."),
+    max_cost: float | None = typer.Option(
+        None,
+        "--max-cost",
+        min=0,
+        help="Replace MAX_DAILY_COST_USD for this run. Counts everything spent today.",
+    ),
+    rescore: bool = typer.Option(False, "--rescore", help="Also score already-scored jobs again."),
+    retry_errored: bool = typer.Option(
+        False, "--retry-errored", help="Move errored jobs back to new first."
+    ),
 ) -> None:
-    """Apply hard filters to new jobs. LLM scoring arrives in S5.4."""
+    """Filter new jobs, then score the ones that pass against the experience bank."""
+    from talent_radar.pipeline.assess import format_score_summary, reopen_errored, run_scoring
     from talent_radar.pipeline.filters import format_filter_summary, run_filters
     from talent_radar.profile import ProfileError, load_profile
 
@@ -119,8 +133,27 @@ def score(
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
     with session_scope() as session:
-        result = run_filters(session, bank, dry_run=dry_run, refilter=refilter)
-    typer.echo(format_filter_summary(result))
+        if retry_errored and not dry_run:
+            typer.echo(f"errored jobs reopened: {reopen_errored(session)}")
+        filtered = run_filters(session, bank, dry_run=dry_run, refilter=refilter)
+        typer.echo(format_filter_summary(filtered))
+        if dry_run:
+            return
+        session.commit()
+        try:
+            scored = run_scoring(
+                session,
+                get_settings(),
+                bank,
+                limit=limit,
+                max_cost_usd=max_cost,
+                rescore=rescore,
+                run_id=filtered.run_id,
+            )
+        except ConfigError as error:
+            typer.echo(str(error), err=True)
+            raise typer.Exit(code=1) from error
+    typer.echo(format_score_summary(scored))
 
 
 @app.command()
