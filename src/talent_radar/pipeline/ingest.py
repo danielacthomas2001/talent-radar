@@ -11,12 +11,13 @@ from typing import Any
 
 import yaml
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from talent_radar.config import Company as SeedCompany
 from talent_radar.config import ConfigError, load_companies
 from talent_radar.db.models import Company, Job, JobStatus, PollTier, Run, RunKind
-from talent_radar.db.repository import transition_status, upsert_job
+from talent_radar.db.repository import ACTED_ON_STATUSES, transition_status, upsert_job
 from talent_radar.pipeline.dedupe import hash_description, make_dedupe_key
 from talent_radar.sources.ashby import AshbyAdapter
 from talent_radar.sources.base import JobPosting, SourceAdapter
@@ -45,6 +46,7 @@ class IngestResult:
     first_poll_companies: int = 0
     closed: int = 0
     reactivated: int = 0
+    reopened: int = 0
     error_details: list[dict[str, Any]] = field(default_factory=list)
     run_id: int | None = None
 
@@ -60,6 +62,7 @@ class IngestResult:
             "first_poll_companies": self.first_poll_companies,
             "closed": self.closed,
             "reactivated": self.reactivated,
+            "reopened": self.reopened,
         }
 
 
@@ -123,6 +126,8 @@ def run_ingest(
             }
             result.error_details.append(detail)
             logger.warning("Ingest failed for %s: %s", company.name, error)
+
+    _reopen_orphaned_duplicates(session, result)
 
     run.finished_at = datetime.now(UTC)
     run.counts = result.counts()
@@ -190,8 +195,11 @@ def _ingest_company(
     for raw in raw_jobs:
         try:
             posting = adapter.normalize(raw)
-            _store_posting(session, company, posting, result)
+            # A savepoint per job: if the database rejects one, only that job is rolled back.
+            with session.begin_nested():
+                _store_posting(session, company, posting, result)
         except Exception as error:
+            message = _error_message(error)
             result.errors += 1
             result.error_details.append(
                 {
@@ -199,14 +207,14 @@ def _ingest_company(
                     "ats_type": company.ats_type,
                     "ats_slug": company.ats_slug,
                     "source_job_id": raw.source_job_id,
-                    "error": str(error),
+                    "error": message,
                 }
             )
             logger.warning(
-                "Skipping malformed job %s from %s: %s",
+                "Skipping job %s from %s: %s",
                 raw.source_job_id,
                 company.name,
-                error,
+                message,
             )
 
     _close_missing_jobs(session, company, seen_ids, result)
@@ -214,6 +222,13 @@ def _ingest_company(
         result.first_poll_companies += 1
     company.last_polled_at = datetime.now(UTC)
     session.flush()
+
+
+def _error_message(error: Exception) -> str:
+    """The error text, without the SQL and full job row SQLAlchemy adds to database errors."""
+    if isinstance(error, DBAPIError) and error.orig is not None:
+        return str(error.orig)
+    return str(error)
 
 
 def _close_missing_jobs(
@@ -271,6 +286,7 @@ def _store_posting(
         if canonical is not None:
             transition_status(saved, JobStatus.DUPLICATE, reason="exact cross-source duplicate")
             saved.canonical_job_id = canonical.id
+            session.flush()
             result.duplicate += 1
         else:
             result.new += 1
@@ -283,20 +299,58 @@ def _store_posting(
 
 
 def _find_cross_source_canonical(session: Session, job: Job) -> Job | None:
-    matches = list(
-        session.scalars(
-            select(Job)
-            .where(
-                Job.dedupe_key == job.dedupe_key,
-                Job.source != job.source,
-                Job.id != job.id,
-            )
-            .order_by(Job.first_seen_at.asc(), Job.id.asc())
-        ).all()
-    )
-    if not matches:
-        return None
-    return _resolve_canonical(session, matches[0])
+    """The earliest matching job from another source that can still stand in for `job`."""
+    matches = session.scalars(
+        select(Job)
+        .where(
+            Job.dedupe_key == job.dedupe_key,
+            Job.source != job.source,
+            Job.id != job.id,
+        )
+        .order_by(Job.first_seen_at.asc(), Job.id.asc())
+    ).all()
+    for match in matches:
+        canonical = _resolve_canonical(session, match)
+        if _can_be_canonical(canonical):
+            return canonical
+    return None
+
+
+def _can_be_canonical(job: Job) -> bool:
+    """False if hiding other postings behind `job` would hide the role from me.
+
+    That is the case when `job` is off its board and I never acted on it.
+    """
+    return job.is_active or job.status in ACTED_ON_STATUSES
+
+
+def _reopen_orphaned_duplicates(session: Session, result: IngestResult) -> None:
+    """Fix live duplicates whose canonical job can't stand in for them any more.
+
+    Each one points to another usable match if there is one, and otherwise goes back to `new`.
+    So when several share a canonical job, the earliest reopens and the others point to it.
+    """
+    duplicates = session.scalars(
+        select(Job)
+        .where(
+            Job.status == JobStatus.DUPLICATE,
+            Job.is_active.is_(True),
+            Job.canonical_job_id.is_not(None),
+        )
+        .order_by(Job.first_seen_at.asc(), Job.id.asc())
+    ).all()
+    for job in duplicates:
+        if _can_be_canonical(_resolve_canonical(session, job)):
+            continue
+        replacement = _find_cross_source_canonical(session, job)
+        if replacement is not None:
+            job.canonical_job_id = replacement.id
+            continue
+        transition_status(job, JobStatus.NEW, reason="reopened: the original posting closed")
+        job.canonical_job_id = None
+        session.flush()  # so the next duplicate can find this one
+        result.reopened += 1
+    session.flush()
 
 
 def _resolve_canonical(session: Session, job: Job) -> Job:

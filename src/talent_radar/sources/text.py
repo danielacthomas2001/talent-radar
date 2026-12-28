@@ -22,8 +22,12 @@ _ONSITE_HINT = re.compile(
 _LOCATION_ALIASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bnew\s*york(?:\s*city)?\b|\bnyc\b", re.IGNORECASE), "New York"),
     (re.compile(r"\bsan\s*francisco\b|\bsf\b", re.IGNORECASE), "San Francisco"),
-    (re.compile(r"\blos\s*angeles\b|\bla\b", re.IGNORECASE), "Los Angeles"),
-    (re.compile(r"\bremote(?:\s*[-–]?\s*us)?\b", re.IGNORECASE), "Remote"),
+    # Only capital "LA", and not "New Orleans, LA" (Louisiana) or "LA JOLLA".
+    (
+        re.compile(r"(?i:\blos\s*angeles\b)|(?<!,)(?<!, )\bLA\b(?! [A-Z]{2})"),
+        "Los Angeles",
+    ),
+    (re.compile(r"\bremote\b", re.IGNORECASE), "Remote"),
 )
 
 

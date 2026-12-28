@@ -1,6 +1,6 @@
 # Rules for coding-agent sessions
 
-These apply to every session in this repo. `PROJECT_PLAN.md` describes what we're building; `BACKLOG.md` lists the stories.
+These apply to every session in this repo. `PROJECT_PLAN.md` describes what we're building; `BACKLOG.md` lists the stories; `ARCHITECTURE.md` describes what's built so far (read it before exploring the code).
 
 ## Scope
 - Implement exactly one story per session: the one named in the prompt. Don't start others.

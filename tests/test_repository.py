@@ -63,7 +63,6 @@ def test_every_allowed_transition(current: JobStatus, new_status: JobStatus) -> 
         (JobStatus.CLOSED, JobStatus.NEW),
         (JobStatus.DUPLICATE, JobStatus.SCORED),
         (JobStatus.DUPLICATE, JobStatus.CLOSED),
-        (JobStatus.DUPLICATE, JobStatus.NEW),
         (JobStatus.SCORED, JobStatus.NEW),
         (JobStatus.APPLIED, JobStatus.APPROVED),
         (JobStatus.REPLIED, JobStatus.APPLIED),
@@ -80,14 +79,18 @@ def test_disallowed_transitions_raise(current: JobStatus, new_status: JobStatus)
 
 
 def test_terminal_statuses_have_no_outgoing_transitions() -> None:
-    assert frozenset({JobStatus.CLOSED, JobStatus.DUPLICATE}) == TERMINAL_STATUSES
+    assert frozenset({JobStatus.CLOSED}) == TERMINAL_STATUSES
     for status in TERMINAL_STATUSES:
         assert ALLOWED_TRANSITIONS[status] == frozenset()
 
 
-def test_every_non_terminal_can_close() -> None:
+def test_duplicate_can_only_reopen() -> None:
+    assert ALLOWED_TRANSITIONS[JobStatus.DUPLICATE] == frozenset({JobStatus.NEW})
+
+
+def test_every_other_status_can_close() -> None:
     for status in JobStatus:
-        if status in TERMINAL_STATUSES:
+        if status in TERMINAL_STATUSES or status == JobStatus.DUPLICATE:
             continue
         assert JobStatus.CLOSED in ALLOWED_TRANSITIONS[status]
 

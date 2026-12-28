@@ -336,6 +336,185 @@ def test_cross_source_duplicate_points_to_earlier_job(db_session: Session, tmp_p
     assert duplicate.canonical_job_id == canonical.id
 
 
+GREENHOUSE_ACME = "boards-api.greenhouse.io/v1/boards/acme/jobs"
+LEVER_ACME = "api.lever.co/v0/postings/acme"
+ASHBY_ACME = "api.ashbyhq.com/posting-api/job-board/acme"
+
+
+def _acme_on_every_ats(tmp_path: Path) -> Path:
+    """Acme on all three boards, polled in the order Greenhouse, Lever, Ashby."""
+    return write_watchlist(
+        tmp_path / "companies.yaml",
+        [
+            {
+                "name": "Acme",
+                "ats_type": ats_type,
+                "ats_slug": "acme",
+                "careers_url": "https://acme.test/careers",
+                "priority": priority,
+            }
+            for ats_type, priority in [("greenhouse", 300), ("lever", 200), ("ashby", 100)]
+        ],
+    )
+
+
+def test_new_posting_is_not_a_duplicate_of_an_inactive_job(
+    db_session: Session, tmp_path: Path
+) -> None:
+    path = _acme_on_every_ats(tmp_path)
+    empty = {GREENHOUSE_ACME: {"jobs": []}, LEVER_ACME: [], ASHBY_ACME: {"jobs": []}}
+    first = {**empty, GREENHOUSE_ACME: {"jobs": [greenhouse_job(1, "Backend Engineer")]}}
+    second = {**empty, LEVER_ACME: [lever_job("lev-1", "Backend Engineer")]}
+    run_ingest(db_session, companies_path=path, http=mock_http(first))
+    result = run_ingest(db_session, companies_path=path, http=mock_http(second))
+
+    reposted = db_session.scalar(select(Job).where(Job.source_job_id == "lev-1"))
+    assert result.closed == 1
+    assert result.new == 1
+    assert result.duplicate == 0
+    assert reposted is not None
+    assert reposted.status == JobStatus.NEW
+    assert reposted.canonical_job_id is None
+
+
+def _same_role_on(*sources: str) -> HttpClient:
+    """The same Acme role on the given boards; the other boards are empty."""
+    ashby = {
+        "id": "ash-1",
+        "title": "Backend Engineer",
+        "jobUrl": "https://jobs.ashbyhq.com/acme/ash-1",
+        "location": "New York, NY",
+    }
+    greenhouse = [greenhouse_job(1, "Backend Engineer")] if "greenhouse" in sources else []
+    lever = [lever_job("lev-1", "Backend Engineer")] if "lever" in sources else []
+    return mock_http(
+        {
+            GREENHOUSE_ACME: {"jobs": greenhouse},
+            LEVER_ACME: lever,
+            ASHBY_ACME: {"jobs": [ashby] if "ashby" in sources else []},
+        }
+    )
+
+
+def _job(session: Session, source_job_id: str) -> Job:
+    job = session.scalar(select(Job).where(Job.source_job_id == source_job_id))
+    assert job is not None
+    return job
+
+
+@pytest.mark.parametrize("status", [JobStatus.NEW, JobStatus.SCORED, JobStatus.FILTERED_OUT])
+def test_duplicate_reopens_when_the_original_closes(
+    db_session: Session, tmp_path: Path, status: JobStatus
+) -> None:
+    path = _acme_on_every_ats(tmp_path)
+    run_ingest(db_session, companies_path=path, http=_same_role_on("greenhouse", "lever"))
+    original, duplicate = _job(db_session, "1"), _job(db_session, "lev-1")
+    assert duplicate.status == JobStatus.DUPLICATE
+    if status != JobStatus.NEW:
+        transition_status(original, status)
+
+    result = run_ingest(db_session, companies_path=path, http=_same_role_on("lever"))
+    assert result.reopened == 1
+    assert duplicate.status == JobStatus.NEW
+    assert duplicate.canonical_job_id is None
+    assert original.status == status
+
+    again = run_ingest(db_session, companies_path=path, http=_same_role_on("lever"))
+    assert again.reopened == 0
+
+
+def test_only_the_earliest_of_several_duplicates_reopens(
+    db_session: Session, tmp_path: Path
+) -> None:
+    path = _acme_on_every_ats(tmp_path)
+    everywhere = _same_role_on("greenhouse", "lever", "ashby")
+    run_ingest(db_session, companies_path=path, http=everywhere)
+    result = run_ingest(db_session, companies_path=path, http=_same_role_on("lever", "ashby"))
+
+    lever, ashby = _job(db_session, "lev-1"), _job(db_session, "ash-1")
+    assert result.reopened == 1
+    assert lever.status == JobStatus.NEW
+    assert ashby.status == JobStatus.DUPLICATE
+    assert ashby.canonical_job_id == lever.id
+
+
+def _apply_to(job: Job) -> None:
+    for status in (
+        JobStatus.SCORED,
+        JobStatus.SHORTLISTED,
+        JobStatus.DRAFT_READY,
+        JobStatus.APPROVED,
+        JobStatus.APPLIED,
+    ):
+        transition_status(job, status)
+
+
+def test_duplicate_of_a_job_i_applied_to_stays_hidden(db_session: Session, tmp_path: Path) -> None:
+    path = _acme_on_every_ats(tmp_path)
+    run_ingest(db_session, companies_path=path, http=_same_role_on("greenhouse", "lever"))
+    original = _job(db_session, "1")
+    _apply_to(original)
+
+    # Greenhouse closes, Lever stays up, and Ashby posts the role for the first time.
+    result = run_ingest(db_session, companies_path=path, http=_same_role_on("lever", "ashby"))
+    assert original.is_active is False
+    assert result.reopened == 0
+    assert result.new == 0
+    for source_job_id in ("lev-1", "ash-1"):
+        job = _job(db_session, source_job_id)
+        assert job.status == JobStatus.DUPLICATE
+        assert job.canonical_job_id == original.id
+
+
+def test_role_is_visible_once_when_a_repost_replaces_the_original(
+    db_session: Session, tmp_path: Path
+) -> None:
+    """Lever duplicates Greenhouse, Greenhouse closes, then Ashby posts the same role."""
+    path = _acme_on_every_ats(tmp_path)
+    run_ingest(db_session, companies_path=path, http=_same_role_on("greenhouse", "lever"))
+    run_ingest(db_session, companies_path=path, http=_same_role_on("lever", "ashby"))
+
+    visible = db_session.scalars(
+        select(Job).where(Job.is_active.is_(True), Job.status == JobStatus.NEW)
+    ).all()
+    assert [job.source_job_id for job in visible] == ["ash-1"]
+    lever = _job(db_session, "lev-1")
+    assert lever.status == JobStatus.DUPLICATE
+    assert lever.canonical_job_id == visible[0].id
+
+
+def test_job_rejected_by_the_database_does_not_abort_the_run(
+    db_session: Session, tmp_path: Path
+) -> None:
+    """Postgres can't store NUL characters, so the second job fails on insert."""
+    path = _acme_on_every_ats(tmp_path)
+    board = {
+        "jobs": [
+            greenhouse_job(1, "Backend Engineer"),
+            greenhouse_job(2, "Bad\x00Engineer"),
+            greenhouse_job(3, "AI Engineer"),
+        ]
+    }
+    routes = {
+        GREENHOUSE_ACME: board,
+        LEVER_ACME: [lever_job("lev-1", "Platform Engineer")],
+        ASHBY_ACME: {"jobs": []},
+    }
+    result = run_ingest(db_session, companies_path=path, http=mock_http(routes))
+
+    stored = set(db_session.scalars(select(Job.source_job_id)).all())
+    assert stored == {"1", "3", "lev-1"}
+    assert result.new == 3
+    assert result.errors == 1
+    assert result.companies_failed == 0
+    run = db_session.get(Run, result.run_id)
+    assert run is not None
+    assert run.finished_at is not None
+    assert run.errors[0]["source_job_id"] == "2"
+    polled = db_session.scalars(select(Company.last_polled_at)).all()
+    assert all(at is not None for at in polled)
+
+
 def test_malformed_job_is_skipped_without_failing_company(
     db_session: Session, tmp_path: Path
 ) -> None:

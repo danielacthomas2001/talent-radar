@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from talent_radar.db.models import Job, JobStatus
 
-# Explicit rows from PROJECT_PLAN.md §4 (before the "any non-terminal → closed" rule).
+# Explicit rows from PROJECT_PLAN.md §4 (before the "→ closed" rule).
 _EXPLICIT_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
     JobStatus.NEW: frozenset(
         {
@@ -28,14 +28,28 @@ _EXPLICIT_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
     JobStatus.APPROVED: frozenset({JobStatus.APPLIED, JobStatus.SHORTLISTED}),
     JobStatus.APPLIED: frozenset({JobStatus.REPLIED, JobStatus.FOLLOW_UP_DUE}),
     JobStatus.FOLLOW_UP_DUE: frozenset({JobStatus.APPLIED, JobStatus.REPLIED}),
+    JobStatus.DUPLICATE: frozenset({JobStatus.NEW}),
 }
 
-TERMINAL_STATUSES: frozenset[JobStatus] = frozenset({JobStatus.CLOSED, JobStatus.DUPLICATE})
+TERMINAL_STATUSES: frozenset[JobStatus] = frozenset({JobStatus.CLOSED})
+_NOT_CLOSABLE = TERMINAL_STATUSES | {JobStatus.DUPLICATE}
+
+# I've already made a decision about these jobs, so a repost of one is still a duplicate.
+ACTED_ON_STATUSES: frozenset[JobStatus] = frozenset(
+    {
+        JobStatus.SHORTLISTED,
+        JobStatus.DRAFT_READY,
+        JobStatus.APPROVED,
+        JobStatus.APPLIED,
+        JobStatus.REPLIED,
+        JobStatus.FOLLOW_UP_DUE,
+        JobStatus.CLOSED,
+    }
+)
 
 ALLOWED_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
-    status: frozenset()
-    if status in TERMINAL_STATUSES
-    else _EXPLICIT_TRANSITIONS.get(status, frozenset()) | {JobStatus.CLOSED}
+    status: _EXPLICIT_TRANSITIONS.get(status, frozenset())
+    | (frozenset() if status in _NOT_CLOSABLE else {JobStatus.CLOSED})
     for status in JobStatus
 }
 

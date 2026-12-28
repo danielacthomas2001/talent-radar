@@ -1,5 +1,7 @@
 """HTML cleaning and location normalization helpers."""
 
+import pytest
+
 from talent_radar.db.models import RemoteType
 from talent_radar.sources.base import JobPosting, RawJob, SourceAdapter
 from talent_radar.sources.text import html_to_text, normalize_location
@@ -37,10 +39,20 @@ def test_html_to_text_empty() -> None:
     assert html_to_text("") == ""
 
 
-def test_normalize_location_remote() -> None:
-    result = normalize_location("Remote - US")
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Remote", "Remote"),
+        ("remote - US", "Remote - US"),
+        ("Remote US", "Remote US"),
+        ("Remote-US", "Remote-US"),
+        ("Remote (US)", "Remote (US)"),
+    ],
+)
+def test_normalize_location_remote_keeps_the_country(raw: str, expected: str) -> None:
+    result = normalize_location(raw)
     assert result.remote_type == RemoteType.REMOTE
-    assert result.location == "Remote"
+    assert result.location == expected
 
 
 def test_normalize_location_new_york() -> None:
@@ -53,6 +65,29 @@ def test_normalize_location_hybrid() -> None:
     result = normalize_location("New York (Hybrid)")
     assert result.remote_type == RemoteType.HYBRID
     assert result.location == "New York (Hybrid)"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("LA", "Los Angeles"),
+        ("LA, CA", "Los Angeles, CA"),
+        ("NYC | LA", "New York | Los Angeles"),
+        ("NYC or LA", "New York or Los Angeles"),
+        ("los angeles, CA", "Los Angeles, CA"),
+    ],
+)
+def test_normalize_location_los_angeles(raw: str, expected: str) -> None:
+    result = normalize_location(raw)
+    assert result.location == expected
+    assert result.remote_type == RemoteType.ONSITE
+
+
+@pytest.mark.parametrize("raw", ["La Jolla, CA", "LA JOLLA, CA", "New Orleans, LA", "La Paz"])
+def test_normalize_location_other_uses_of_la_are_kept(raw: str) -> None:
+    result = normalize_location(raw)
+    assert result.location == raw
+    assert result.remote_type == RemoteType.UNKNOWN
 
 
 def test_normalize_location_blank() -> None:
