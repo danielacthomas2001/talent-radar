@@ -8,19 +8,23 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from talent_radar.db.models import Job, JobStatus, RemoteType, Run, RunKind
-from talent_radar.db.repository import transition_status
+from talent_radar.db.repository import ACTED_ON_STATUSES, transition_status
 from talent_radar.pipeline.dedupe import normalize_dedupe_part
 from talent_radar.profile import ExperienceBank, Person, Preferences
 
 SALARY_HOURLY_GUARD = 20_000
 # Soft wording ("you might thrive if you have 5+ years") excuses this many years over the max.
 SOFT_YEARS_MARGIN = 1
+# Same-title postings less alike than this (0 to 1, by word) are treated as different roles.
+SAME_ROLE_SIMILARITY = 0.85
 
 _REMOTE_US = re.compile(
     r"remote[\s\-]*\(?\s*(us|usa|u\.s\.a?\.?|united states)\s*\)?"
@@ -55,6 +59,8 @@ _YEARS_RANGE = re.compile(
     r"\b\d+\s*[-–—]\s*\d+\s*(?:years?|yrs?)\b",
     re.IGNORECASE,
 )
+# "Founded 15+ years ago" is company history, not a requirement.
+_YEARS_AGO = re.compile(r"\s*ago\b", re.IGNORECASE)
 _PREFERRED_NEAR = re.compile(
     r"preferred|or equivalent|a plus|nice to have|bonus",
     re.IGNORECASE,
@@ -77,6 +83,17 @@ _FIRM_SECTION = re.compile(
     re.IGNORECASE,
 )
 _SECTION_MAX_CHARS = 80
+# Clearance already held, e.g. "Active TS/SCI clearance" or "active secret security clearance".
+_ACTIVE_CLEARANCE = re.compile(
+    r"\b(?:active|current)\s+(?:[\w./]+\s+){0,6}?clearance\b", re.IGNORECASE
+)
+# Text after it that means the clearance can be obtained later, or is only a plus.
+_CLEARANCE_NOT_REQUIRED = re.compile(
+    r"\bor\b.*\b(?:eligib\w*|willing\w*|ability|able|obtain)\b"
+    r"|beneficial|desirable|desired|preferred|a plus|nice to have|bonus|not (?:required|necessary)",
+    re.IGNORECASE,
+)
+_CLEARANCE_VALUED_SECTION = re.compile(r"what we value", re.IGNORECASE)
 _NO_SPONSORSHIP = re.compile(
     r"no(?:t)?\s+(?:visa\s+)?sponsorship|will not sponsor|unable to sponsor|"
     r"cannot sponsor|sponsorship is not available|without sponsorship",
@@ -231,6 +248,22 @@ def rule_exclude_phrases(
     return RuleResult("exclude_phrases", True, "no excluded phrase")
 
 
+def rule_clearance(job: FilterableJob, preferences: Preferences, person: Person) -> RuleResult:
+    """Fail when a clearance must already be held. Willingness to obtain one passes."""
+    del preferences
+    if "clearance" in person.work_authorization.lower():
+        return RuleResult("clearance", True, "clearance status is stated in the profile")
+    text = f"{job.title}\n{job.description_text}"
+    for match in _ACTIVE_CLEARANCE.finditer(text):
+        rest_of_line = text[match.end() :].split("\n", 1)[0]
+        if _CLEARANCE_NOT_REQUIRED.search(rest_of_line):
+            continue
+        if _section_firmness(text, match.start()) != "firm" or _is_valued_only(text, match.start()):
+            continue
+        return RuleResult("clearance", False, f"requires {' '.join(match.group().split())!r}")
+    return RuleResult("clearance", True, "no clearance needed up front")
+
+
 def rule_sponsorship(job: FilterableJob, preferences: Preferences, person: Person) -> RuleResult:
     del preferences
     text = f"{job.title}\n{job.description_text}"
@@ -250,6 +283,8 @@ def rule_seniority(job: FilterableJob, preferences: Preferences, person: Person)
     for match in _YEARS_PLUS.finditer(text):
         years = int(match.group(1))
         if years <= preferences.max_years_required:
+            continue
+        if _YEARS_AGO.match(text, match.end()):
             continue
         window = text[max(0, match.start() - 40) : match.end() + 40]
         if _PREFERRED_NEAR.search(window) or _YEARS_RANGE.search(window):
@@ -282,6 +317,7 @@ RULES = (
     rule_title,
     rule_location,
     rule_exclude_phrases,
+    rule_clearance,
     rule_sponsorship,
     rule_seniority,
     rule_salary,
@@ -334,9 +370,10 @@ def run_filters(
                 job, JobStatus.FILTERED_OUT, reason=f"{outcome.rule}: {outcome.reason}"
             )
 
-    result.duplicate = _group_location_duplicates(survivors, dry_run=dry_run)
+    result.duplicate = _group_location_duplicates(session, survivors, dry_run=dry_run)
     result.passed = len(survivors) - result.duplicate
     if run is not None:
+        run.finished_at = datetime.now(UTC)
         run.counts = result.counts()
         session.flush()
     return result
@@ -376,25 +413,61 @@ def _reopen_filtered(session: Session, *, dry_run: bool) -> int:
     return len(jobs)
 
 
-def _group_location_duplicates(jobs: list[Job], *, dry_run: bool) -> int:
-    groups: dict[tuple[str, str], list[Job]] = defaultdict(list)
-    for job in jobs:
-        company = str(job.company_id) if job.company_id is not None else job.company_name
-        groups[(company.lower(), normalize_dedupe_part(job.title))].append(job)
+def _group_location_duplicates(session: Session, jobs: list[Job], *, dry_run: bool) -> int:
+    """Mark repeats of the same role as duplicates of the job that stands for it.
+
+    A role matches on company, normalized title and a similar description. Jobs already scored
+    or acted on count too, so a city posted later isn't scored as a new role.
+    """
+    canonicals: dict[tuple[str, str], list[Job]] = defaultdict(list)
+    for job in _already_assessed(session, jobs):
+        canonicals[_role_key(job)].append(job)
 
     duplicates = 0
-    for group in groups.values():
-        if len(group) < 2:
+    for job in sorted(jobs, key=lambda item: (item.first_seen_at, item.id)):
+        known = canonicals[_role_key(job)]
+        canonical = next((item for item in known if _is_same_role(item, job)), None)
+        if canonical is None:
+            known.append(job)
             continue
-        canonical = min(group, key=lambda item: (item.first_seen_at, item.id))
-        for job in group:
-            if job.id == canonical.id:
-                continue
-            duplicates += 1
-            if not dry_run:
-                transition_status(job, JobStatus.DUPLICATE, reason="same role, another location")
-                job.canonical_job_id = canonical.id
+        duplicates += 1
+        if not dry_run:
+            transition_status(job, JobStatus.DUPLICATE, reason="same role, another location")
+            job.canonical_job_id = canonical.id
     return duplicates
+
+
+def _already_assessed(session: Session, jobs: list[Job]) -> list[Job]:
+    """Live scored jobs, and any I acted on, from the same companies as `jobs`."""
+    names = {job.company_name for job in jobs}
+    company_ids = {job.company_id for job in jobs if job.company_id is not None}
+    return list(
+        session.scalars(
+            select(Job)
+            .where(
+                or_(Job.company_id.in_(company_ids), Job.company_name.in_(names)),
+                or_(
+                    and_(Job.status == JobStatus.SCORED, Job.is_active.is_(True)),
+                    Job.status.in_(ACTED_ON_STATUSES),
+                ),
+            )
+            .order_by(Job.first_seen_at.asc(), Job.id.asc())
+        ).all()
+    )
+
+
+def _role_key(job: Job) -> tuple[str, str]:
+    company = str(job.company_id) if job.company_id is not None else job.company_name.lower()
+    return company, normalize_dedupe_part(job.title)
+
+
+def _is_same_role(first: Job, second: Job) -> bool:
+    if first.description_text == second.description_text:
+        return True
+    matcher = SequenceMatcher(
+        None, first.description_text.split(), second.description_text.split(), autojunk=False
+    )
+    return matcher.ratio() >= SAME_ROLE_SIMILARITY
 
 
 def _phrase_pattern(phrase: str) -> re.Pattern[str] | None:
@@ -432,6 +505,16 @@ def _section_firmness(text: str, position: int) -> str:
         if _FIRM_SECTION.search(line):
             return "firm"
     return "firm"
+
+
+def _is_valued_only(text: str, position: int) -> bool:
+    """True when the closest short heading above `position` lists what is valued, not required."""
+    for line in reversed(text[:position].split("\n")[:-1]):
+        if _CLEARANCE_VALUED_SECTION.search(line):
+            return True
+        if len(line) <= _SECTION_MAX_CHARS and _FIRM_SECTION.search(line):
+            return False
+    return False
 
 
 def _preference_aliases(preference: str) -> tuple[str, ...]:

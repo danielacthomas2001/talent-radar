@@ -11,7 +11,7 @@ preferences:
   max_years_required: 4
   target_roles: [AI Engineer, Backend Engineer, Founding Engineer]
   title_include: [engineer, developer, swe]
-  title_exclude: [staff, principal, director, manager, sales, account, designer, recruiter, intern]
+  title_exclude: [staff, principal, director, manager, sales engineer, account engineer, account executive, designer, recruiter, intern, internship]
 experience:
   - id: northwind
     company: Northwind Labs

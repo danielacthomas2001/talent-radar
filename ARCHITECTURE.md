@@ -7,7 +7,7 @@ How Talent Radar works **as built**, covering epics E1–E5. Read this before ex
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-24 (after the S5.3 filter fixes). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-28 (after the second round of S5.3 filter fixes). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -270,13 +270,14 @@ A skill's tier is the strongest evidence tier (`professional` > `personal` > `ac
 
 ### Hard filters
 
-`run_filters()` loads active `new` jobs and applies rules in this order: title, location, `exclude_phrases`, sponsorship, seniority, salary. The first failure wins. Failures become `filtered_out` with `status_reason` = `rule: reason`. Rules are conservative: a years range, a missing salary, or a location that names no specific place lets the job through.
+`run_filters()` loads active `new` jobs and applies rules in this order: title, location, `exclude_phrases`, clearance, sponsorship, seniority, salary. The first failure wins. Failures become `filtered_out` with `status_reason` = `rule: reason`. Rules are conservative: a years range, a missing salary, or a location that names no specific place lets the job through.
 
-- Title keywords match whole words or phrases, so `intern` does not catch `Internal`. A multi-word `title_include` phrase is removed before `title_exclude` runs, so excluding `staff` still keeps `Member of Technical Staff`.
+- Title keywords match whole words or phrases, so `intern` does not catch `Internal`. A multi-word `title_include` phrase is removed before `title_exclude` runs, so excluding `staff` still keeps `Member of Technical Staff`. Exclude `sales engineer`, not `sales`, or titles like `Forward Deployed Engineer (Post-Sales)` are lost.
 - Location uses `preferences.locations`. A named place that matches none of them fails, including Stockholm, Singapore and Bellevue. Bare `Remote`, `United States`, `N/A` and blank pass. `CA` counts as California in `Menlo Park, CA` and `US-CA-Menlo Park`, and as Canada in `Toronto, CA` and `CA-Ontario-Toronto`. Bare `NY` does not count as New York City.
-- Years: `8+ years` in a requirements section fails when `max_years_required` is 4. A range, "preferred", or "or equivalent" passes. Soft lead-ins such as "ideally" or "you might thrive" let a requirement one year over the max pass.
+- Clearance fails only when it must already be held (`Active TS/SCI clearance`). "Or willing to obtain", a plus, or a "What we value" section passes. A profile whose `work_authorization` mentions a clearance skips the rule.
+- Years: `8+ years` in a requirements section fails when `max_years_required` is 4. A range, "preferred", or "or equivalent" passes. Soft lead-ins such as "ideally" or "you might thrive" let a requirement one year over the max pass. "15+ years ago" is ignored as company history.
 - Salary drops a job only when `salary_max` is at least 20,000 and below `min_base_salary`. A max under 20,000 is treated as unknown, because Greenhouse hourly pay can be stored as if it were annual.
-- After filtering, jobs with the same company and normalized title are grouped. The earliest `first_seen_at` stays `new`; the others become `duplicate`.
+- After filtering, jobs with the same company, the same normalized title and similar descriptions (at least 0.85 by word) are grouped. The earliest `first_seen_at` stays `new`; the others become `duplicate`. A new posting also joins a matching job that is already scored and live, or that I acted on, so a city added later isn't scored again.
 
 `talent-radar score --dry-run` prints per-rule counts and writes nothing. `--refilter` moves active `filtered_out` jobs back to `new` first.
 

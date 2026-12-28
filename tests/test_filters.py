@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 
 from talent_radar.cli import app
 from talent_radar.config import get_settings
-from talent_radar.db.models import Job, JobStatus, RemoteType
+from talent_radar.db.models import Job, JobStatus, RemoteType, Run
 from talent_radar.pipeline.filters import apply_rules, run_filters
 from talent_radar.profile import ExperienceBank, load_profile
 
@@ -239,6 +239,58 @@ def test_years_rules(bank: ExperienceBank) -> None:
     assert preferred.passed is True
 
 
+def test_years_ago_is_not_a_requirement(bank: ExperienceBank) -> None:
+    history = apply_rules(
+        SampleJob(title="Backend Engineer", description_text="Our team was formed 15+ years ago."),
+        bank,
+    )
+    both = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            description_text="Founded 15+ years ago.\nRequirements\n8+ years of experience.",
+        ),
+        bank,
+    )
+    assert history.passed is True
+    assert both.rule == "seniority"
+    assert both.passed is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Must have:\nAn active secret clearance and the willingness to up level to TS/SCI.",
+        "You have:\nActive TS/SCI clearance or equivalent",
+        "What We Require\nActive DoD Secret or Top Secret clearance and willingness to upgrade.",
+    ],
+)
+def test_clearance_already_held_fails(bank: ExperienceBank, text: str) -> None:
+    result = apply_rules(SampleJob(title="Backend Engineer", description_text=text), bank)
+    assert result.passed is False
+    assert result.rule == "clearance"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "What We Require\nEligibility and willingness to obtain a US Security clearance.",
+        "What We Require\nActive US Security clearance or eligibility to obtain one.",
+        "Active US Security clearance, or willingness to obtain one, is beneficial.",
+        "What We Value\nActive US Security Clearance at or above the Top Secret level",
+        "Strong candidates may have:\nAn active secret clearance",
+    ],
+)
+def test_clearance_that_can_be_obtained_passes(bank: ExperienceBank, text: str) -> None:
+    assert apply_rules(SampleJob(title="Backend Engineer", description_text=text), bank).passed
+
+
+def test_specific_sales_phrase_keeps_other_sales_titles(bank: ExperienceBank) -> None:
+    for title in ("Forward Deployed Engineer (Post-Sales)", "Software Engineer, Sales Platform"):
+        assert apply_rules(SampleJob(title=title), bank).passed, title
+    for title in ("Enterprise Sales Engineer", "Account Engineer", "Software Engineer, Internship"):
+        assert apply_rules(SampleJob(title=title), bank).rule == "title", title
+
+
 def test_salary_below_floor_fails(bank: ExperienceBank) -> None:
     prefs = bank.preferences.model_copy(update={"min_base_salary": 100_000})
     paid = bank.model_copy(update={"preferences": prefs})
@@ -273,6 +325,51 @@ def test_three_locations_leave_one_canonical(db_session: Session, bank: Experien
         if job is canonical:
             continue
         assert job.canonical_job_id == canonical.id
+
+
+@pytest.mark.db
+def test_same_title_with_a_different_description_is_not_grouped(
+    db_session: Session, bank: ExperienceBank
+) -> None:
+    payments = make_job(source_job_id="a", description_text="Build payment ledgers in Python.")
+    search = make_job(source_job_id="b", description_text="Tune ranking models for our search.")
+    db_session.add_all([payments, search])
+    db_session.flush()
+
+    result = run_filters(db_session, bank)
+
+    assert result.duplicate == 0
+    assert payments.status == search.status == JobStatus.NEW
+
+
+@pytest.mark.db
+def test_city_posted_after_scoring_joins_the_scored_job(
+    db_session: Session, bank: ExperienceBank
+) -> None:
+    scored = make_job(source_job_id="sf", status=JobStatus.SCORED)
+    gone = make_job(
+        source_job_id="gone", title="Data Engineer", status=JobStatus.SCORED, is_active=False
+    )
+    later = make_job(source_job_id="ny")
+    reposted = make_job(source_job_id="data-ny", title="Data Engineer")
+    db_session.add_all([scored, gone, later, reposted])
+    db_session.flush()
+
+    result = run_filters(db_session, bank)
+
+    assert result.duplicate == 1
+    assert later.status == JobStatus.DUPLICATE
+    assert later.canonical_job_id == scored.id
+    assert scored.status == JobStatus.SCORED
+    assert reposted.status == JobStatus.NEW
+
+
+@pytest.mark.db
+def test_filter_run_is_marked_finished(db_session: Session, bank: ExperienceBank) -> None:
+    result = run_filters(db_session, bank)
+    run = db_session.get(Run, result.run_id)
+    assert run is not None
+    assert run.finished_at is not None
 
 
 @pytest.mark.db

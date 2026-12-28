@@ -219,7 +219,7 @@ preferences:
   max_years_required: 4          # "N+ years" with N above this is filtered out
   target_roles: [AI Engineer, Forward Deployed Engineer, Backend Engineer, Founding Engineer]
   title_include: [engineer, developer, swe]            # title must contain one of these
-  title_exclude: [staff, principal, director, manager, sales, account, designer, recruiter, intern]
+  title_exclude: [staff, principal, director, manager, sales engineer, account engineer, account executive, designer, recruiter, intern, internship]
 experience:
   - id: ct
     company: Creation Technologies
@@ -269,14 +269,14 @@ Copy everything from my current resume into this file first. More detailed true 
 
 ### [2] Duplicate detection
 - **Exact (v1):** a new job whose `dedupe_key` matches an existing job from a *different* source becomes `duplicate`, with `canonical_job_id` pointing to the earliest one. A job that is no longer active only counts as a match if I acted on it (§4), so a live posting is never hidden behind a closed one I haven't dealt with. If that happens later, ingest points the duplicate at another live match, or moves it back to `new` if there is none. Duplicates are never scored.
-- **Same role, several locations (v1):** after hard filters, jobs passing filters with the same company and normalized title are grouped. One is scored; the others become `duplicate` of it, and the digest lists all their locations.
+- **Same role, several locations (v1):** after hard filters, jobs passing filters with the same company, normalized title and similar description are grouped, together with matching jobs already scored or acted on. One is scored; the others become `duplicate` of it, and the digest lists all their locations.
 - **Fuzzy (v2):** cosine similarity of description embeddings above a threshold (start at 0.92 and tune) within the same company → link to `canonical_job_id`.
 - Record which sources a job appeared on (useful later for "which boards work best").
 
 ### [3] Hard filters (rules only, no LLM)
 Cheap checks that run before any LLM call, driven by `preferences`:
 - **Title:** must contain a `title_include` keyword and no `title_exclude` keyword. This removes the many non-engineering roles on company boards and is the biggest cost saver.
-- **Location / remote fit**, **clearance or other `exclude_phrases`**, **sponsorship-only**.
+- **Location / remote fit**, **`exclude_phrases`**, **a clearance that must already be held** (willingness to obtain one passes), **sponsorship-only**.
 - **Seniority:** explicit title words (Staff, Principal, …) or an explicit "N+ years" with N above `max_years_required`.
 - **Salary:** drop a job only when posted `salary_max` is at least 20,000 and below `min_base_salary`. Missing pay, a max under 20,000, or a null floor lets the job pass.
 

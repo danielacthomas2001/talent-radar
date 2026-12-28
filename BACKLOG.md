@@ -381,11 +381,11 @@ Board APIs are per-company, so a small hand list misses most openings. Discovery
 ### S5.3: Hard filters · 2 pts · Agent · depends on S5.1, S1.3
 **What this is:** Cheap automatic rules that drop obvious mismatches (not an engineering role, wrong location, clearance required, far too senior) before spending money on AI.
 **Scope** (PROJECT_PLAN.md §8 [3])
-- `pipeline/filters.py`: rules driven by `preferences`, in this order: title (`title_include` / `title_exclude`), location/remote, `exclude_phrases`, sponsorship-only, seniority (title words, or an explicit "N+ years" with N above `max_years_required`), salary (`salary_max` at least 20,000 and below `min_base_salary`; missing or hourly-looking pay passes).
+- `pipeline/filters.py`: rules driven by `preferences`, in this order: title (`title_include` / `title_exclude`), location/remote, `exclude_phrases`, active clearance, sponsorship-only, seniority (title words, or an explicit "N+ years" with N above `max_years_required`), salary (`salary_max` at least 20,000 and below `min_base_salary`; missing or hourly-looking pay passes).
 - Rules are **conservative**: if a rule can't tell, the job passes.
 - Each rule returns pass or fail with a reason; failing jobs move to `filtered_out` with the rule name and reason in `status_reason`.
 - Rules are plain functions in a list, so they're easy to add to.
-- After filtering, group passing jobs with the same company and normalized title: one stays `new`, the others become `duplicate` of it, so a role posted in 5 locations is scored once (PROJECT_PLAN.md §8 [2]).
+- After filtering, group passing jobs with the same company, normalized title and similar description: one stays `new`, the others become `duplicate` of it, so a role posted in 5 locations is scored once (PROJECT_PLAN.md §8 [2]).
 - `talent-radar score --refilter` moves `filtered_out` jobs back to `new` and re-runs the filters.
 **Acceptance criteria**
 - [ ] Unit tests for every rule, including tricky cases:
