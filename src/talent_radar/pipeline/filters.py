@@ -286,7 +286,10 @@ def rule_seniority(job: FilterableJob, preferences: Preferences, person: Person)
             continue
         if _YEARS_AGO.match(text, match.end()):
             continue
-        window = text[max(0, match.start() - 40) : match.end() + 40]
+        # Stay on the same line, so "Master's preferred" above does not make the years optional.
+        before = text[max(0, match.start() - 40) : match.start()].rpartition("\n")[2]
+        after = text[match.end() : match.end() + 40].partition("\n")[0]
+        window = f"{before}{match.group()}{after}"
         if _PREFERRED_NEAR.search(window) or _YEARS_RANGE.search(window):
             continue
         firmness = _section_firmness(text, match.start())

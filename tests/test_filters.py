@@ -239,6 +239,21 @@ def test_years_rules(bank: ExperienceBank) -> None:
     assert preferred.passed is True
 
 
+def test_preferred_on_the_line_above_does_not_soften_years(bank: ExperienceBank) -> None:
+    result = apply_rules(
+        SampleJob(
+            title="Backend Engineer",
+            description_text=(
+                "Requirements\nBachelor's degree. Master's preferred but not a requirement.\n"
+                "8+ years of experience shipping software."
+            ),
+        ),
+        bank,
+    )
+    assert result.rule == "seniority"
+    assert not result.passed
+
+
 def test_years_ago_is_not_a_requirement(bank: ExperienceBank) -> None:
     history = apply_rules(
         SampleJob(title="Backend Engineer", description_text="Our team was formed 15+ years ago."),
