@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5 and S6.1. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1 and S6.2. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-28 (after S6.1). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-28 (after S6.2). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -18,11 +18,11 @@ Last checked against the code on 2026-12-28 (after S6.1). If a story changes som
 | E3 LLM foundation | Built. Used by `score` | `llm/`, `tests/fakes.py` |
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
-| E6 Digest, shortlisting & scheduling | S6.1 built (building the digest, not sending it) | `pipeline/digest.py`, `render/templates/` |
+| E6 Digest, shortlisting & scheduling | S6.1 and S6.2 built (the digest) | `pipeline/digest.py`, `render/templates/`, `notify/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check` and `score`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `notify/` is a placeholder. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score` and `digest`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
 
 ## Overview
 
@@ -68,6 +68,7 @@ Solid lines are built. Dotted lines are planned.
 | Score weights, cutoffs and apply / maybe / skip rules | `pipeline/fit.py` |
 | What a scoring run does | `pipeline/assess.py` |
 | Which jobs the digest shows | `pipeline/digest.py` |
+| How the digest is sent | `notify/email.py`, `notify/webhook.py`, `notify/deliver.py` |
 | How the digest looks | `render/templates/digest.html.j2`, `digest.md.j2` |
 
 ### Shared foundations (E0)
@@ -96,7 +97,7 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 |---|---|---|
 | `companies` | The watchlist. Unique on (`ats_type`, `ats_slug`) | Yes, by ingest |
 | `jobs` | One posting from one source. Unique on (`source`, `source_job_id`) | Yes, by ingest |
-| `runs` | One row per pipeline run, with counts and errors | Yes, by ingest and `score`. `record_digest()` is ready for S6.2 |
+| `runs` | One row per pipeline run, with counts and errors | Yes, by ingest, `score` and `digest` |
 | `llm_calls` | One row per LLM attempt | Yes, by `score` |
 | `assessments` | Evidence, score and decision per scoring. Several rows per job after `--rescore` | Yes, by `score` |
 | `drafts`, `applications`, `labels` | Drafts, applications, eval labels | No (E6 onwards) |
@@ -324,7 +325,7 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 
 ## E6: Digest
 
-Only S6.1 is built: `pipeline/digest.py` builds and renders the digest, but nothing sends it and the `digest` command is still a stub.
+`talent-radar digest` builds the digest, sends it to me, and records it. `--preview` prints the Markdown version and stops there. Shortlisting (S6.3) and the daily run (S6.4) aren't built.
 
 - **`build_digest()` only reads.** Call `record_digest()` after the digest is delivered. It adds a `runs` row of kind `digest` with the shown job IDs in `counts.job_ids`, so previews and failed sends don't use up jobs.
 - **Jobs:** active, status `scored`, latest assessment not `skip`, and not in an earlier digest. `apply` comes before `maybe`, then by score. Jobs beyond `DIGEST_TOP_N` are counted and stay eligible for the next digest.
@@ -332,7 +333,15 @@ Only S6.1 is built: `pipeline/digest.py` builds and renders the digest, but noth
 - **Reason:** the first sentence of the assessment's `reasoning`. `decision_reasons` appear as a note.
 - **Filter counts** are summed from `score` runs started since the last digest. `--refilter` runs count the same jobs again.
 - **The budget note** follows the latest scoring run that finished. A killed run never saves its scoring counts.
-- **Rendering:** `render_html()` escapes everything. `render_markdown()` escapes Markdown characters in job text.
+- **Rendering:** `render_html()` escapes everything. `render_markdown()` escapes Markdown characters in job text. Only `http(s)` URLs become links.
+
+**Sending** (`notify/`)
+- `notifiers_for(settings)` builds the channels in `DIGEST_CHANNEL` and checks all their settings, so a missing one stops the command before anything is sent. `send_digest()` does the rest; S6.4 should use both.
+- **One successful channel is enough** for the digest to be recorded. The failed one is reported, not retried, and the command exits with 1.
+- **No automatic retries**, because a timeout doesn't say whether the message arrived.
+- **Email:** always encrypted, with the server's certificate checked. Headers hold no text from postings.
+- **Webhook:** Discord only. Long digests are split between jobs. If a later message fails, the digest isn't recorded (unless email worked), so the first jobs repeat next time.
+- **The webhook URL is a secret,** and `httpx` logs every URL at INFO. `DiscordNotifier` silences those logs while it sends, which is why it doesn't use `HttpClient`.
 
 ## Gotchas
 

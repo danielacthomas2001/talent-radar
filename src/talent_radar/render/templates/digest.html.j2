@@ -12,7 +12,7 @@
 <h2 style="font-size: 17px;">Top new matches</h2>
 {% for job in digest.jobs %}
 <div style="margin: 0 0 18px;">
-<div><a href="{{ job.url }}" style="font-weight: bold; color: #0b57d0;">{{ job.title }}</a>, {{ job.company }}</div>
+<div>{% if job.link %}<a href="{{ job.link }}" style="font-weight: bold; color: #0b57d0;">{{ job.title }}</a>{% else %}<strong>{{ job.title }}</strong>{% endif %}, {{ job.company }}</div>
 <div style="color: #555;">{{ job.score }} {{ job.decision }} · {{ job.locations | join("; ") or "location not listed" }} · job #{{ job.job_id }}</div>
 <div>{{ job.reason }}</div>
 {% if job.caveats %}

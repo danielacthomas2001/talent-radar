@@ -101,7 +101,7 @@ Board APIs are per-company, so a small hand list misses most openings. Discovery
   - `PROFILE_PATH` (default `profile/experience_bank.yaml`)
   - `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL_DEFAULT`, and per-stage overrides `LLM_MODEL_EXTRACT`, `LLM_MODEL_ASSESS`, `LLM_MODEL_TAILOR`, `LLM_MODEL_VERIFY` (each falls back to the default); optional `LLM_VERIFY_PROVIDER` / `LLM_VERIFY_API_KEY`
   - `EMBEDDING_MODEL`, `MAX_DAILY_COST_USD`
-  - `DIGEST_CHANNEL` (email|webhook), `DIGEST_TO`, `SMTP_*`, `WEBHOOK_URL`, `DIGEST_TOP_N`
+  - `DIGEST_CHANNEL` (email|webhook|both), `DIGEST_TO`, `SMTP_*`, `WEBHOOK_URL`, `DIGEST_TOP_N`
   - Discovery knobs arrive in E16 (`DISCOVER_PROMOTE_MAX_PER_DAY`, `HOT_MATCH_DAYS`, `HOT_PRIORITY_MIN`); leave them out of S0.2 unless already needed.
 - `config/companies.yaml` loader with a Pydantic schema: `name`, `ats_type` (greenhouse|lever|ashby), `ats_slug`, `careers_url`, `notes` (optional), `priority` (optional int). This file is the **seed / pinned** watchlist; the DB is the runtime source of truth after import (see E16).
 - Include 2 example companies in the YAML.
@@ -435,9 +435,9 @@ Board APIs are per-company, so a small hand list misses most openings. Discovery
 **Out of scope:** Sending it.
 
 ### S6.2: Notifiers · 2 pts · Agent · depends on S6.1
-**What this is:** Delivers the digest to your inbox, or to Discord/Slack. It only ever sends to you.
+**What this is:** Delivers the digest to your inbox, to Discord, or both. It only ever sends to you.
 **Scope**
-- `notify/email.py` (SMTP) and `notify/webhook.py`; choose via `DIGEST_CHANNEL`.
+- `notify/email.py` (SMTP) and `notify/webhook.py` (Discord only); choose via `DIGEST_CHANNEL` (email|webhook|both). With `both`, one successful channel is enough for the jobs to count as shown.
 - The recipient is a single fixed setting (`DIGEST_TO`), never taken from job data.
 - `talent-radar digest [--preview]` prints instead of sending.
 **Acceptance criteria**

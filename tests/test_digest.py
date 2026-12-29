@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -288,3 +289,11 @@ def test_empty_database_gives_a_short_digest(db_session: Session) -> None:
 
     assert "No new matches." in render_markdown(digest)
     assert "No new matches." in render_html(digest)
+
+
+def test_only_web_addresses_become_links() -> None:
+    digest = replace(FULL, jobs=[replace(FULL.jobs[0], url="javascript:alert(1)")])
+
+    assert "javascript:" not in render_html(digest)
+    assert "javascript:" not in render_markdown(digest)
+    assert "Backend Engineer" in render_html(digest)

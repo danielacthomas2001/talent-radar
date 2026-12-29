@@ -4,7 +4,7 @@
 ## Top new matches
 
 {% for job in digest.jobs %}
-{{ loop.index }}. **[{{ job.title | md }}]({{ job.url | md_url }})**, {{ job.company | md }}
+{{ loop.index }}. **{% if job.link %}[{{ job.title | md }}]({{ job.link | md_url }}){% else %}{{ job.title | md }}{% endif %}**, {{ job.company | md }}
    - {{ job.score }} {{ job.decision }} · {{ job.locations | join("; ") | md or "location not listed" }} · job #{{ job.job_id }}
    - {{ job.reason | md }}
 {% if job.caveats %}

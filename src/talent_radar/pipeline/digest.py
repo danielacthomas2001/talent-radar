@@ -1,4 +1,4 @@
-"""Build and render the daily digest (S6.1). Sending it is S6.2.
+"""Build and render the daily digest (S6.1). `notify/` sends it.
 
 `build_digest()` only reads. Call `record_digest()` once the digest has been delivered, so a
 preview or a failed send doesn't use up the jobs in it.
@@ -30,6 +30,7 @@ from talent_radar.pipeline.assess import _all_locations
 _RULE_PREFIX = "rule_"
 # A sentence ends at punctuation, but not inside "U.S. Government" or "e.g. Python".
 _SENTENCE_END = re.compile(r"(?<=[.!?])(?<!\.[A-Za-z]\.)\s+")
+_WEB_URL = re.compile(r"https?://\S+", re.IGNORECASE)
 _MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>|])")
 
 
@@ -44,6 +45,11 @@ class DigestJob:
     reason: str
     caveats: list[str]  # why the decision is lower than the score suggests
     locations: list[str]  # its own, then those of live postings grouped under it
+
+    @property
+    def link(self) -> str | None:
+        """The posting's URL if it is a plain web address, so nothing else becomes clickable."""
+        return self.url if _WEB_URL.fullmatch(self.url) else None
 
 
 @dataclass(frozen=True)
@@ -208,7 +214,7 @@ def _escape_markdown(text: str) -> str:
 
 def _markdown_url(url: str) -> str:
     """Encode the characters that would end a Markdown link early."""
-    return url.replace("(", "%28").replace(")", "%29").replace(" ", "%20")
+    return url.replace("(", "%28").replace(")", "%29")
 
 
 def _render(template: str, digest: Digest, *, autoescape: bool) -> str:

@@ -187,9 +187,36 @@ def score(
 
 
 @app.command()
-def digest() -> None:
-    """Build and send the daily digest."""
-    _not_implemented()
+def digest(
+    preview: bool = typer.Option(
+        False, "--preview", help="Print the digest. Sends and saves nothing."
+    ),
+) -> None:
+    """Send the daily digest to yourself."""
+    from talent_radar.notify.deliver import notifiers_for, send_digest
+    from talent_radar.pipeline.digest import build_digest, render_markdown
+
+    settings = get_settings()
+    if preview:
+        with session_scope() as session:
+            typer.echo(render_markdown(build_digest(session, top_n=settings.digest_top_n)))
+        return
+    try:
+        notifiers = notifiers_for(settings)
+    except ConfigError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    with session_scope() as session:
+        delivery = send_digest(session, notifiers, top_n=settings.digest_top_n)
+    if delivery.sent:
+        channels = " and ".join(delivery.sent)
+        typer.echo(f"digest sent by {channels}: {len(delivery.digest.jobs)} jobs")
+    for name, problem in delivery.failed.items():
+        typer.echo(f"{name} failed: {problem}", err=True)
+    if not delivery.sent:
+        typer.echo("Nothing was sent, so these jobs will be in the next digest.", err=True)
+    if delivery.failed:
+        raise typer.Exit(code=1)
 
 
 @app.command()

@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     max_daily_cost_usd: float = Field(default=1.0, ge=0)
     score_concurrency: int = Field(default=5, ge=1, le=20)
 
-    digest_channel: Literal["email", "webhook"] = "email"
+    digest_channel: Literal["email", "webhook", "both"] = "email"
     digest_to: str | None = None
     digest_top_n: int = Field(default=10, ge=1)
     smtp_host: str | None = None
