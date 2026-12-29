@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talent Radar: {{ day }}</title>
+</head>
+{# Styles are inline because many email clients drop <style> blocks. #}
+<body style="margin: 0 auto; max-width: 640px; padding: 16px; font-family: Arial, sans-serif; font-size: 15px; line-height: 1.45; color: #222; background: #fff;">
+<h1 style="font-size: 20px;">Talent Radar: {{ day }}</h1>
+{% if digest.jobs %}
+<h2 style="font-size: 17px;">Top new matches</h2>
+{% for job in digest.jobs %}
+<div style="margin: 0 0 18px;">
+<div><a href="{{ job.url }}" style="font-weight: bold; color: #0b57d0;">{{ job.title }}</a>, {{ job.company }}</div>
+<div style="color: #555;">{{ job.score }} {{ job.decision }} · {{ job.locations | join("; ") or "location not listed" }} · job #{{ job.job_id }}</div>
+<div>{{ job.reason }}</div>
+{% if job.caveats %}
+<div style="color: #8a4b00;">Note: {{ job.caveats | join("; ") }}</div>
+{% endif %}
+</div>
+{% endfor %}
+{% if digest.more_jobs %}
+<p>{{ "{:,}".format(digest.more_jobs) }} more not shown yet.</p>
+{% endif %}
+{% else %}
+<p>No new matches.</p>
+{% endif %}
+{% if digest.drafts %}
+<h2 style="font-size: 17px;">Drafts waiting for you</h2>
+<ul>
+{% for draft in digest.drafts %}
+<li>{{ draft.title }}, {{ draft.company }} ({{ draft.type }}, draft #{{ draft.draft_id }})</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if digest.budget_reached %}
+<p><strong>The LLM budget limit stopped scoring early.</strong> Jobs waiting to be scored: {{ "{:,}".format(digest.waiting_to_score) }}.</p>
+{% endif %}
+{% if digest.filtered %}
+<p style="color: #555;">Filtered out since the last digest: {% for rule, count in digest.filtered.items() %}{{ rule.replace("_", " ") }} {{ "{:,}".format(count) }}{{ ", " if not loop.last }}{% endfor %}.</p>
+{% endif %}
+</body>
+</html>

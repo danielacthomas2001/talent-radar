@@ -1,0 +1,36 @@
+# Talent Radar: {{ day }}
+
+{% if digest.jobs %}
+## Top new matches
+
+{% for job in digest.jobs %}
+{{ loop.index }}. **[{{ job.title | md }}]({{ job.url | md_url }})**, {{ job.company | md }}
+   - {{ job.score }} {{ job.decision }} · {{ job.locations | join("; ") | md or "location not listed" }} · job #{{ job.job_id }}
+   - {{ job.reason | md }}
+{% if job.caveats %}
+   - Note: {{ job.caveats | join("; ") | md }}
+{% endif %}
+{% endfor %}
+{% if digest.more_jobs %}
+
+{{ "{:,}".format(digest.more_jobs) }} more not shown yet.
+{% endif %}
+{% else %}
+No new matches.
+{% endif %}
+{% if digest.drafts %}
+
+## Drafts waiting for you
+
+{% for draft in digest.drafts %}
+- {{ draft.title | md }}, {{ draft.company | md }} ({{ draft.type }}, draft #{{ draft.draft_id }})
+{% endfor %}
+{% endif %}
+{% if digest.budget_reached %}
+
+**The LLM budget limit stopped scoring early.** Jobs waiting to be scored: {{ "{:,}".format(digest.waiting_to_score) }}.
+{% endif %}
+{% if digest.filtered %}
+
+Filtered out since the last digest: {% for rule, count in digest.filtered.items() %}{{ rule.replace("_", " ") }} {{ "{:,}".format(count) }}{{ ", " if not loop.last }}{% endfor %}.
+{% endif %}

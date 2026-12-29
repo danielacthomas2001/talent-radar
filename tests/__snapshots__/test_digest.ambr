@@ -1,0 +1,87 @@
+# serializer version: 1
+# name: test_html_snapshot[empty]
+  '''
+  <!DOCTYPE html>
+  <html lang="en">
+  <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Talent Radar: Monday, December 28, 2026</title>
+  </head>
+  <body style="margin: 0 auto; max-width: 640px; padding: 16px; font-family: Arial, sans-serif; font-size: 15px; line-height: 1.45; color: #222; background: #fff;">
+  <h1 style="font-size: 20px;">Talent Radar: Monday, December 28, 2026</h1>
+  <p>No new matches.</p>
+  </body>
+  </html>
+  
+  '''
+# ---
+# name: test_html_snapshot[full]
+  '''
+  <!DOCTYPE html>
+  <html lang="en">
+  <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Talent Radar: Monday, December 28, 2026</title>
+  </head>
+  <body style="margin: 0 auto; max-width: 640px; padding: 16px; font-family: Arial, sans-serif; font-size: 15px; line-height: 1.45; color: #222; background: #fff;">
+  <h1 style="font-size: 20px;">Talent Radar: Monday, December 28, 2026</h1>
+  <h2 style="font-size: 17px;">Top new matches</h2>
+  <div style="margin: 0 0 18px;">
+  <div><a href="https://example.com/jobs/12?a=1&amp;b=(2)" style="font-weight: bold; color: #0b57d0;">Backend Engineer [Platform]</a>, Acme &amp; Sons</div>
+  <div style="color: #555;">84 apply · New York, NY; Chicago | Austin · job #12</div>
+  <div>Strong Python and &lt;LLM&gt; tooling match.</div>
+  </div>
+  <div style="margin: 0 0 18px;">
+  <div><a href="https://example.com/jobs/15" style="font-weight: bold; color: #0b57d0;">Forward Deployed Engineer</a>, Globex</div>
+  <div style="color: #555;">88 maybe · location not listed · job #15</div>
+  <div>Strong agent experience.</div>
+  <div style="color: #8a4b00;">Note: asks for 3+ years; public sector</div>
+  </div>
+  <p>1,078 more not shown yet.</p>
+  <h2 style="font-size: 17px;">Drafts waiting for you</h2>
+  <ul>
+  <li>AI Engineer, Initech (resume, draft #3)</li>
+  </ul>
+  <p><strong>The LLM budget limit stopped scoring early.</strong> Jobs waiting to be scored: 606.</p>
+  <p style="color: #555;">Filtered out since the last digest: title 7,816, location 590, exclude phrases 1.</p>
+  </body>
+  </html>
+  
+  '''
+# ---
+# name: test_markdown_snapshot[empty]
+  '''
+  # Talent Radar: Monday, December 28, 2026
+  
+  No new matches.
+  
+  '''
+# ---
+# name: test_markdown_snapshot[full]
+  '''
+  # Talent Radar: Monday, December 28, 2026
+  
+  ## Top new matches
+  
+  1. **[Backend Engineer \[Platform\]](https://example.com/jobs/12?a=1&b=%282%29)**, Acme & Sons
+     - 84 apply · New York, NY; Chicago \| Austin · job #12
+     - Strong Python and \<LLM\> tooling match.
+  2. **[Forward Deployed Engineer](https://example.com/jobs/15)**, Globex
+     - 88 maybe · location not listed · job #15
+     - Strong agent experience.
+     - Note: asks for 3+ years; public sector
+  
+  1,078 more not shown yet.
+  
+  ## Drafts waiting for you
+  
+  - AI Engineer, Initech (resume, draft #3)
+  
+  **The LLM budget limit stopped scoring early.** Jobs waiting to be scored: 606.
+  
+  Filtered out since the last digest: title 7,816, location 590, exclude phrases 1.
+  
+  '''
+# ---

@@ -1,0 +1,228 @@
+"""Build and render the daily digest (S6.1). Sending it is S6.2.
+
+`build_digest()` only reads. Call `record_digest()` once the digest has been delivered, so a
+preview or a failed send doesn't use up the jobs in it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from jinja2 import Environment, PackageLoader, StrictUndefined
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
+
+from talent_radar.db.models import (
+    Assessment,
+    Draft,
+    DraftStatus,
+    FitDecision,
+    Job,
+    JobStatus,
+    Run,
+    RunKind,
+)
+from talent_radar.pipeline.assess import _all_locations
+
+_RULE_PREFIX = "rule_"
+# A sentence ends at punctuation, but not inside "U.S. Government" or "e.g. Python".
+_SENTENCE_END = re.compile(r"(?<=[.!?])(?<!\.[A-Za-z]\.)\s+")
+_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>|])")
+
+
+@dataclass(frozen=True)
+class DigestJob:
+    job_id: int
+    company: str
+    title: str
+    url: str
+    score: int
+    decision: str
+    reason: str
+    caveats: list[str]  # why the decision is lower than the score suggests
+    locations: list[str]  # its own, then those of live postings grouped under it
+
+
+@dataclass(frozen=True)
+class DigestDraft:
+    draft_id: int
+    type: str
+    company: str
+    title: str
+
+
+@dataclass(frozen=True)
+class Digest:
+    built_at: datetime
+    jobs: list[DigestJob]
+    more_jobs: int  # eligible jobs that didn't fit; they stay eligible for the next digest
+    drafts: list[DigestDraft]
+    filtered: dict[str, int]  # rule name -> jobs dropped since the last digest
+    budget_reached: bool
+    waiting_to_score: int
+
+
+def build_digest(session: Session, *, top_n: int, now: datetime | None = None) -> Digest:
+    """Collect the best matches not shown before, and what happened since the last digest."""
+    built_at = now or datetime.now(UTC)
+    past_digests = session.scalars(
+        select(Run).where(Run.kind == RunKind.DIGEST).order_by(Run.started_at)
+    ).all()
+    shown = {job_id for run in past_digests for job_id in (run.counts or {}).get("job_ids", [])}
+    jobs, eligible = _top_jobs(session, shown, top_n)
+    score_runs = _score_runs_since(session, past_digests[-1].started_at if past_digests else None)
+    return Digest(
+        built_at=built_at,
+        jobs=jobs,
+        more_jobs=eligible - len(jobs),
+        drafts=_waiting_drafts(session),
+        filtered=_filter_counts(score_runs),
+        budget_reached=_budget_reached(score_runs),
+        waiting_to_score=session.scalar(
+            select(func.count())
+            .select_from(Job)
+            .where(Job.status == JobStatus.NEW, Job.is_active.is_(True))
+        )
+        or 0,
+    )
+
+
+def record_digest(session: Session, digest: Digest) -> Run:
+    """Save that `digest` was delivered. Its jobs won't appear in a later one."""
+    run = Run(
+        kind=RunKind.DIGEST,
+        started_at=digest.built_at,
+        finished_at=datetime.now(UTC),
+        counts={
+            "jobs": len(digest.jobs),
+            "more_jobs": digest.more_jobs,
+            "drafts": len(digest.drafts),
+            "job_ids": [job.job_id for job in digest.jobs],
+        },
+        errors=[],
+    )
+    session.add(run)
+    session.flush()
+    return run
+
+
+def render_html(digest: Digest) -> str:
+    return _render("digest.html.j2", digest, autoescape=True)
+
+
+def render_markdown(digest: Digest) -> str:
+    return _render("digest.md.j2", digest, autoescape=False)
+
+
+def _top_jobs(session: Session, shown: set[int], top_n: int) -> tuple[list[DigestJob], int]:
+    """The best `top_n` jobs, and how many were eligible in total."""
+    # `--rescore` keeps old assessments, so only each job's newest one counts.
+    latest = select(func.max(Assessment.id)).group_by(Assessment.job_id)
+    eligible = (
+        select(Job, Assessment)
+        .join(Assessment, Assessment.job_id == Job.id)
+        .where(
+            Assessment.id.in_(latest),
+            Assessment.decision != FitDecision.SKIP,
+            Job.status == JobStatus.SCORED,
+            Job.is_active.is_(True),
+            Job.id.not_in(shown),
+        )
+    )
+    total = session.scalar(select(func.count()).select_from(eligible.subquery())) or 0
+    rows = session.execute(
+        eligible.order_by(
+            case((Assessment.decision == FitDecision.APPLY, 0), else_=1),
+            Assessment.fit_score.desc(),
+            func.coalesce(Job.posted_at, Job.first_seen_at).desc(),
+            Job.id,
+        ).limit(top_n)
+    ).all()
+    jobs = [
+        DigestJob(
+            job_id=job.id,
+            company=job.company_name,
+            title=job.title,
+            url=job.url,
+            score=assessment.fit_score,
+            decision=assessment.decision.value,
+            reason=_first_sentence(assessment.reasoning),
+            caveats=list(assessment.decision_reasons or []),
+            locations=_all_locations(session, job),
+        )
+        for job, assessment in rows
+    ]
+    return jobs, total
+
+
+def _waiting_drafts(session: Session) -> list[DigestDraft]:
+    rows = session.execute(
+        select(Draft, Job)
+        .join(Job, Draft.job_id == Job.id)
+        .where(
+            Draft.status == DraftStatus.DRAFT,
+            Job.is_active.is_(True),
+            Job.status != JobStatus.CLOSED,
+        )
+        .order_by(Draft.created_at, Draft.id)
+    ).all()
+    return [
+        DigestDraft(draft.id, draft.type.value, job.company_name, job.title) for draft, job in rows
+    ]
+
+
+def _score_runs_since(session: Session, since: datetime | None) -> list[Run]:
+    """Scoring runs started after `since`, oldest first. All of them if there was no digest."""
+    statement = select(Run).where(Run.kind == RunKind.SCORE).order_by(Run.started_at, Run.id)
+    if since is not None:
+        statement = statement.where(Run.started_at > since)
+    return list(session.scalars(statement).all())
+
+
+def _filter_counts(runs: list[Run]) -> dict[str, int]:
+    totals: Counter[str] = Counter()
+    for run in runs:
+        for name, count in (run.counts or {}).items():
+            if name.startswith(_RULE_PREFIX) and count:
+                totals[name.removeprefix(_RULE_PREFIX)] += count
+    return dict(sorted(totals.items(), key=lambda item: (-item[1], item[0])))
+
+
+def _budget_reached(runs: list[Run]) -> bool:
+    """Whether the latest finished scoring hit the limit. Killed runs never saved an answer."""
+    outcomes = [(run.counts or {}).get("budget_reached") for run in runs]
+    finished = [outcome for outcome in outcomes if outcome is not None]
+    return bool(finished and finished[-1])
+
+
+def _first_sentence(text: str) -> str:
+    return _SENTENCE_END.split(" ".join(text.split()), maxsplit=1)[0]
+
+
+def _escape_markdown(text: str) -> str:
+    return _MARKDOWN_SPECIAL.sub(r"\\\1", " ".join(text.split()))
+
+
+def _markdown_url(url: str) -> str:
+    """Encode the characters that would end a Markdown link early."""
+    return url.replace("(", "%28").replace(")", "%29").replace(" ", "%20")
+
+
+def _render(template: str, digest: Digest, *, autoescape: bool) -> str:
+    environment = Environment(
+        loader=PackageLoader("talent_radar", "render/templates"),
+        autoescape=autoescape,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+        keep_trailing_newline=True,
+    )
+    environment.filters["md"] = _escape_markdown
+    environment.filters["md_url"] = _markdown_url
+    day = digest.built_at.astimezone()  # my local date, not UTC's
+    return environment.get_template(template).render(
+        digest=digest, day=f"{day:%A, %B} {day.day}, {day.year}"
+    )

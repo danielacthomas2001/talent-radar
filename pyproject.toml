@@ -8,6 +8,7 @@ dependencies = [
     "alembic>=1.20.1",
     "anthropic>=2.25.0",
     "httpx>=0.29.0",
+    "jinja2>=3.1",
     "psycopg[binary]>=3.3.10",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
@@ -23,6 +24,7 @@ talent-radar = "talent_radar.cli:app"
 dev = [
     "pytest>=8",
     "ruff>=0.6",
+    "syrupy>=4",
 ]
 
 [build-system]
