@@ -297,3 +297,72 @@ def test_only_web_addresses_become_links() -> None:
     assert "javascript:" not in render_html(digest)
     assert "javascript:" not in render_markdown(digest)
     assert "Backend Engineer" in render_html(digest)
+
+
+def test_problems_from_a_daily_run_are_shown_and_escaped() -> None:
+    digest = replace(EMPTY, problems=["The ingest stage failed: <b>offline</b>"])
+
+    assert "The ingest stage failed: &lt;b&gt;offline&lt;/b&gt;" in render_html(digest)
+    assert r"- The ingest stage failed: \<b\>offline\</b\>" in render_markdown(digest)
+
+
+def _digest_order(session: Session, jobs: dict[str, tuple[int, int, FitDecision]]) -> list[str]:
+    """Titles in digest order, for jobs given as name -> (score, days since posted, decision)."""
+    for name, (score, days, decision) in jobs.items():
+        job = add_job(session, name, title=name, posted_at=NOW - timedelta(days=days))
+        assess(session, job, score, decision)
+    session.flush()
+    return [job.title for job in build_digest(session, top_n=10, now=NOW).jobs]
+
+
+@pytest.mark.db
+def test_apply_always_comes_before_maybe(db_session: Session) -> None:
+    jobs = {
+        "fresh maybe": (88, 0, FitDecision.MAYBE),
+        "old apply": (70, 300, FitDecision.APPLY),
+    }
+    assert _digest_order(db_session, jobs) == ["old apply", "fresh maybe"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("decision", [FitDecision.APPLY, FitDecision.MAYBE])
+def test_recency_outweighs_score_within_a_decision(
+    db_session: Session, decision: FitDecision
+) -> None:
+    jobs = {
+        "old, best score": (90, 60, decision),
+        "older, same score": (72, 90, decision),
+        "fresh, lower score": (72, 1, decision),
+        "fresh, higher score": (80, 1, decision),
+    }
+    assert _digest_order(db_session, jobs) == [
+        "fresh, higher score",
+        "fresh, lower score",
+        "old, best score",
+        "older, same score",
+    ]
+
+
+@pytest.mark.db
+def test_a_much_better_score_beats_a_few_days(db_session: Session) -> None:
+    jobs = {
+        "today": (70, 0, FitDecision.APPLY),
+        "two days ago": (90, 2, FitDecision.APPLY),
+    }
+    assert _digest_order(db_session, jobs) == ["two days ago", "today"]
+
+
+@pytest.mark.db
+def test_recency_uses_first_seen_without_a_posting_date_and_ignores_future_dates(
+    db_session: Session,
+) -> None:
+    seen = add_job(db_session, "seen", title="seen", first_seen_at=NOW - timedelta(days=30))
+    future = add_job(db_session, "future", title="future", posted_at=NOW + timedelta(days=30))
+    today = add_job(db_session, "today", title="today", posted_at=NOW)
+    for job, score in ((seen, 80), (future, 70), (today, 75)):
+        assess(db_session, job, score)
+    db_session.flush()
+
+    digest = build_digest(db_session, top_n=10, now=NOW)
+
+    assert [job.title for job in digest.jobs] == ["today", "future", "seen"]

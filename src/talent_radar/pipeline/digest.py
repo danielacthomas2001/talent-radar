@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
-from sqlalchemy import case, func, select
+from sqlalchemy import ColumnElement, case, func, select
 from sqlalchemy.orm import Session
 
 from talent_radar.db.models import (
@@ -27,6 +28,12 @@ from talent_radar.db.models import (
 )
 from talent_radar.db.repository import latest_assessment_ids
 from talent_radar.pipeline.assess import _all_locations
+
+# Order within `apply`, then within `maybe`: points for a job posted right now, which halve every
+# `RECENCY_HALF_LIFE_DAYS`, plus the fit score (0 to 100) times its weight.
+RECENCY_POINTS = 60
+RECENCY_HALF_LIFE_DAYS = 14
+SCORE_WEIGHT = 0.4
 
 _RULE_PREFIX = "rule_"
 # A sentence ends at punctuation, but not inside "U.S. Government" or "e.g. Python".
@@ -70,16 +77,19 @@ class Digest:
     filtered: dict[str, int]  # rule name -> jobs dropped since the last digest
     budget_reached: bool
     waiting_to_score: int
+    problems: list[str] = field(default_factory=list)  # what went wrong earlier in a daily run
 
 
-def build_digest(session: Session, *, top_n: int, now: datetime | None = None) -> Digest:
+def build_digest(
+    session: Session, *, top_n: int, now: datetime | None = None, problems: Sequence[str] = ()
+) -> Digest:
     """Collect the best matches not shown before, and what happened since the last digest."""
     built_at = now or datetime.now(UTC)
     past_digests = session.scalars(
         select(Run).where(Run.kind == RunKind.DIGEST).order_by(Run.started_at)
     ).all()
     shown = {job_id for run in past_digests for job_id in (run.counts or {}).get("job_ids", [])}
-    jobs, eligible = _top_jobs(session, shown, top_n)
+    jobs, eligible = _top_jobs(session, shown, top_n, built_at)
     score_runs = _score_runs_since(session, past_digests[-1].started_at if past_digests else None)
     return Digest(
         built_at=built_at,
@@ -94,6 +104,7 @@ def build_digest(session: Session, *, top_n: int, now: datetime | None = None) -
             .where(Job.status == JobStatus.NEW, Job.is_active.is_(True))
         )
         or 0,
+        problems=list(problems),
     )
 
 
@@ -124,7 +135,9 @@ def render_markdown(digest: Digest) -> str:
     return _render("digest.md.j2", digest, autoescape=False)
 
 
-def _top_jobs(session: Session, shown: set[int], top_n: int) -> tuple[list[DigestJob], int]:
+def _top_jobs(
+    session: Session, shown: set[int], top_n: int, now: datetime
+) -> tuple[list[DigestJob], int]:
     """The best `top_n` jobs, and how many were eligible in total."""
     eligible = (
         select(Job, Assessment)
@@ -141,8 +154,7 @@ def _top_jobs(session: Session, shown: set[int], top_n: int) -> tuple[list[Diges
     rows = session.execute(
         eligible.order_by(
             case((Assessment.decision == FitDecision.APPLY, 0), else_=1),
-            Assessment.fit_score.desc(),
-            func.coalesce(Job.posted_at, Job.first_seen_at).desc(),
+            _rank(now).desc(),
             Job.id,
         ).limit(top_n)
     ).all()
@@ -161,6 +173,14 @@ def _top_jobs(session: Session, shown: set[int], top_n: int) -> tuple[list[Diges
         for job, assessment in rows
     ]
     return jobs, total
+
+
+def _rank(now: datetime) -> ColumnElement[float]:
+    """Mixes how recently a job was posted (else first seen) with its fit score."""
+    posted = func.coalesce(Job.posted_at, Job.first_seen_at)
+    age_days = func.greatest(func.extract("epoch", now - posted) / 86400.0, 0)
+    recency = func.power(0.5, age_days / RECENCY_HALF_LIFE_DAYS)
+    return RECENCY_POINTS * recency + SCORE_WEIGHT * Assessment.fit_score
 
 
 def _waiting_drafts(session: Session) -> list[DigestDraft]:

@@ -306,7 +306,7 @@ class JobEvidence(BaseModel):
 - Validate output; retry once if it fails validation, then move the job to `errored`.
 
 ### [5] Daily digest
-Top N new active jobs by score, each with title, company, score, a one-line reason, link (plus other locations for grouped jobs), and a "shortlist" action (a link to the local UI, or simply the job ID in v1). Also include: drafts waiting for approval, a one-line count of jobs dropped per filter rule, whether the budget limit stopped scoring early, and (v2) follow-ups due today.
+Top N new active jobs, `apply` before `maybe` and then by a mix of recency (weighted more) and score, each with title, company, score, a one-line reason, link (plus other locations for grouped jobs), and a "shortlist" action (a link to the local UI, or simply the job ID in v1). Also include: drafts waiting for approval, a one-line count of jobs dropped per filter rule, whether the budget limit stopped scoring early, and (v2) follow-ups due today.
 
 ### [6] Tailored resume
 - Input: job + experience bank.

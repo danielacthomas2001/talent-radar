@@ -3,16 +3,19 @@
 import time
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
-from talent_radar.config import ConfigError, get_settings
+from talent_radar.config import ConfigError, Settings, get_settings
 from talent_radar.db.models import JobStatus
 from talent_radar.db.session import session_scope
 from talent_radar.logging import configure_logging
 from talent_radar.pipeline.ingest import IngestResult, run_ingest
 from talent_radar.sources.http import HttpClient
+
+if TYPE_CHECKING:
+    from talent_radar.notify.deliver import Delivery
 
 MAX_ID = 2**31 - 1  # the largest ID the database can hold
 
@@ -49,6 +52,24 @@ def _print_elapsed(started: float) -> None:
     typer.echo(f"  {'elapsed':<18} {_format_duration(time.monotonic() - started)}")
 
 
+def _http_client(settings: Settings) -> HttpClient:
+    return HttpClient(
+        timeout=settings.http_timeout_seconds,
+        min_host_delay_seconds=settings.http_min_host_delay_seconds,
+        cache_dir=settings.resolved_http_cache_dir,
+    )
+
+
+def _print_delivery(delivery: "Delivery") -> None:
+    if delivery.sent:
+        channels = " and ".join(delivery.sent)
+        typer.echo(f"digest sent by {channels}: {len(delivery.digest.jobs)} jobs")
+    for name, problem in delivery.failed.items():
+        typer.echo(f"{name} failed: {problem}", err=True)
+    if not delivery.sent:
+        typer.echo("Nothing was sent, so these jobs will be in the next digest.", err=True)
+
+
 def _print_ingest_summary(result: IngestResult) -> None:
     rows = [
         ("fetched", result.fetched),
@@ -83,11 +104,7 @@ def detect_ats_command(url: str) -> None:
     )
 
     settings = get_settings()
-    with HttpClient(
-        timeout=settings.http_timeout_seconds,
-        min_host_delay_seconds=settings.http_min_host_delay_seconds,
-        cache_dir=settings.resolved_http_cache_dir,
-    ) as http:
+    with _http_client(settings) as http:
         matches = detect_ats(url, http)
     if not matches:
         typer.echo(UNKNOWN_ATS_MESSAGE)
@@ -100,14 +117,7 @@ def ingest() -> None:
     """Fetch new postings from the company watchlist."""
     started = time.monotonic()
     settings = get_settings()
-    with (
-        HttpClient(
-            timeout=settings.http_timeout_seconds,
-            min_host_delay_seconds=settings.http_min_host_delay_seconds,
-            cache_dir=settings.resolved_http_cache_dir,
-        ) as http,
-        session_scope() as session,
-    ):
+    with _http_client(settings) as http, session_scope() as session:
         result = run_ingest(session, companies_path=settings.companies_path, http=http)
     _print_ingest_summary(result)
     _print_elapsed(started)
@@ -215,21 +225,47 @@ def digest(
         raise typer.Exit(code=1) from error
     with session_scope() as session:
         delivery = send_digest(session, notifiers, top_n=settings.digest_top_n)
-    if delivery.sent:
-        channels = " and ".join(delivery.sent)
-        typer.echo(f"digest sent by {channels}: {len(delivery.digest.jobs)} jobs")
-    for name, problem in delivery.failed.items():
-        typer.echo(f"{name} failed: {problem}", err=True)
-    if not delivery.sent:
-        typer.echo("Nothing was sent, so these jobs will be in the next digest.", err=True)
+    _print_delivery(delivery)
     if delivery.failed:
         raise typer.Exit(code=1)
 
 
 @app.command()
-def run() -> None:
-    """Run ingest, score and digest in order."""
-    _not_implemented()
+def run(
+    max_cost: float | None = typer.Option(
+        None,
+        "--max-cost",
+        min=0,
+        help="Replace MAX_DAILY_COST_USD for this run. Counts everything spent today.",
+    ),
+) -> None:
+    """Run ingest, score and digest in order. One stage failing doesn't stop the others."""
+    from talent_radar.pipeline.assess import format_score_summary
+    from talent_radar.pipeline.daily import run_daily
+
+    started = time.monotonic()
+    settings = get_settings()
+    with _http_client(settings) as http:
+        result = run_daily(
+            session_scope,
+            settings,
+            http,
+            max_cost_usd=max_cost,
+            on_progress=lambda done, total, cost: typer.echo(f"scored {done}/{total}  ${cost:.4f}"),
+        )
+    if result.ingest:
+        _print_ingest_summary(result.ingest)
+    if result.score:
+        typer.echo(format_score_summary(result.score))
+    if result.delivery:
+        _print_delivery(result.delivery)
+    if result.interrupted:
+        typer.echo("Interrupted, so no digest was sent.", err=True)
+    _print_elapsed(started)
+    for stage, problem in result.failures.items():
+        typer.echo(f"{stage} failed: {problem}", err=True)
+    if result.failures:
+        raise typer.Exit(code=1)
 
 
 @app.command()

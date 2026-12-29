@@ -12,7 +12,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 |---|---|---|---|---|
 | 0. Foundation | E0, E1, E2, E3, E5, S6.1, S6.2 | 52 | Jobs are collected, scored and sent as a digest | Done |
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
-| 2. Automate | S6.4 → S6.5 | 3 | Fresh jobs and a digest every morning | **Next** |
+| 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | |
 | 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 | 12 | Tailored resume PDFs with every claim checked | |
 | 5. Review | S9.1 → S9.2 → S9.4 | 7 | Compare, edit and approve drafts; safety tests | |
@@ -76,7 +76,7 @@ When done: run `make lint` and `make test`, then summarize what changed, any ass
 | E3 | LLM foundation | v1 | 8 |
 | E4 | Hacker News "Who's Hiring" | v1 | 5 |
 | E5 | Profile, filters & fit scoring | v1 | 9 |
-| E6 | Digest, shortlisting & scheduling | v1 | 8 |
+| E6 | Digest, shortlisting & scheduling | v1 | 9 |
 | E7 | Fit evaluation | v1 | 5 |
 | E16 | Company discovery (grow the watchlist) | v1 | 12 |
 | E8 | Tailored resume & fabrication verifier | v1 | 16 |
@@ -488,9 +488,19 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - [ ] A test where ingest fails still scores and sends a digest that names the failure
 **Out of scope:** Cloud hosting; implementing discovery itself (E16).
 
-### S6.5: Turn it on · 1 pt · Daniel · depends on S6.4
+### S6.5: Turn it on · 1 pt · Daniel · depends on S6.4, S6.6
 **Acceptance criteria**
 - [ ] The scheduled job runs for 3 days in a row and the digest arrives each morning
+
+### S6.6: Put recent jobs first in the digest · 1 pt · Agent · depends on S6.1
+**What this is:** Stops old matches from crowding new ones out of the digest. Do this before S6.5.
+**Scope**
+- `apply` always comes before `maybe`. Within each, order by a mix of recency and fit score, with recency weighing more: `60 × 0.5^(days since posted / 14) + 0.4 × score`.
+- Use `first_seen_at` when a job has no posting date. Keep the numbers as constants in `pipeline/digest.py`.
+**Acceptance criteria**
+- [ ] An old `apply` still comes before a new `maybe`
+- [ ] Within a decision, a new job beats an old one with a higher score, and a much better score beats a few days
+**Out of scope:** Changing fit scores, decisions or the order of `jobs list`.
 
 ---
 

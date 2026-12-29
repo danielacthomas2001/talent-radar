@@ -1,5 +1,12 @@
 # Talent Radar: {{ day }}
 
+{% if digest.problems %}
+**Something went wrong in this run:**
+{% for problem in digest.problems %}
+- {{ problem | md }}
+{% endfor %}
+
+{% endif %}
 {% if digest.jobs %}
 ## Top new matches
 

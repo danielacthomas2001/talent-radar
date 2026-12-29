@@ -48,6 +48,7 @@ Settings are read from `.env` in the project root (and the environment, which ta
 | `make test` | Run the test suite (start the database first for `db` tests) |
 | `make db-up` / `make db-down` | Start / stop the Postgres container (data is kept in a named volume) |
 | `make db-migrate` | Apply Alembic migrations to `DATABASE_URL` |
+| `make schedule-install` / `make schedule-uninstall` | Start / stop the daily run at 8:00 (macOS; see [Daily run](#daily-run)) |
 
 The app itself runs as `uv run talent-radar <command>` (or `talent-radar` with `.venv` activated); `talent-radar --help` lists the commands, most of which are placeholders for now. `--verbose` / `-v` turns on debug logs. Logs are JSON lines on stderr, with a `stage` field when a pipeline stage logs.
 
@@ -57,9 +58,23 @@ Implemented commands:
 - `uv run talent-radar profile check` — validate `PROFILE_PATH` (default `profile/experience_bank.yaml`) and print a short summary. Copy `profile/experience_bank.example.yaml` to that path before the first check.
 - `uv run talent-radar score [--dry-run] [--refilter] [--limit N] [--max-cost USD] [--rescore] [--retry-errored]` — apply hard filters to active `new` jobs, group the same role posted in several locations, then score what's left with the LLM (this costs money), printing progress, cost and elapsed time. `--dry-run` prints filter counts only: it saves nothing and makes no LLM calls. `--max-cost` replaces `MAX_DAILY_COST_USD` for the run and counts everything spent today. `SCORE_CONCURRENCY` in `.env` sets how many jobs are scored at once (default 5). Ctrl+C stops after saving the jobs in progress.
 - `uv run talent-radar digest [--preview]` — send yourself the best matches you haven't been shown yet (up to `DIGEST_TOP_N`), by email, Discord or both (`DIGEST_CHANNEL`). See `.env.example` for the settings. `--preview` prints it instead, saves nothing and needs no email or Discord settings. Each job is sent once, so running it again sends the next ones.
+- `uv run talent-radar run [--max-cost USD]` — `ingest`, `score` and `digest` in one go. If a stage fails, the others still run, the digest says what failed, and the command exits with 1. `--max-cost` works as in `score`. Running it again the same day sends the next jobs.
 - `uv run talent-radar jobs list [--status STATUS] [--min-score N] [--limit N]` — list your open matches (live `scored` and `shortlisted` jobs, without `skip`), best first. `--status` shows every job in one status instead.
 - `uv run talent-radar shortlist <job_id>... [--note "..."]` — mark jobs you want to apply to and print their links. Run it again with `--note` to change the note.
 - `uv run talent-radar mark-applied <job_id> [--channel "..."] [--contact "..."] [--note "..."] [--date YYYY-MM-DD]` — record an application you submitted yourself; nothing is sent. Sets a follow-up date 5 business days later. Works on jobs you haven't shortlisted. Run it again to correct the details. See them with `jobs list --status applied`.
+
+### Daily run
+
+`make schedule-install` makes launchd run the pipeline every day at 8:00 on a Mac. Run it again if you move the repo or change the plist. `make schedule-uninstall` removes it.
+
+- **What runs:** `scripts/daily_run.sh` starts Docker Desktop and the database if needed, waits up to two minutes for the network, then runs `talent-radar run`. The plist template is `config/launchd/com.talent-radar.daily.plist`; change the time there.
+- **To test it now:** `launchctl kickstart gui/$(id -u)/com.talent-radar.daily`. This is a real run: it spends LLM budget and sends a digest.
+- **Log:** `~/Library/Logs/talent-radar.log`. It is never trimmed.
+- **If the Mac was asleep at 8:00,** the run starts when it wakes. If it was shut down or you were logged out, that day is skipped; run `talent-radar run` yourself.
+- **The Mac is kept awake during a run,** but closing the lid still puts it to sleep.
+- **No digest at all** means the database or Docker didn't start, or sending failed. The log says which.
+
+**Why not GitHub Actions?** Its machines are deleted after each run and can't reach a database on your Mac, so job statuses, past digests and the daily budget would be lost. It would need a hosted Postgres, with your profile and keys stored as secrets.
 
 The experience bank schema lives in `talent_radar.profile`. Tests load `profile/experience_bank.example.yaml`, never the real file.
 

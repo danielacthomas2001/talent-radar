@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
@@ -33,9 +34,11 @@ def notifiers_for(settings: Settings) -> list[Notifier]:
     return notifiers
 
 
-def send_digest(session: Session, notifiers: list[Notifier], *, top_n: int) -> Delivery:
+def send_digest(
+    session: Session, notifiers: list[Notifier], *, top_n: int, problems: Sequence[str] = ()
+) -> Delivery:
     """Send today's digest everywhere. One channel is enough for its jobs to count as shown."""
-    delivery = Delivery(build_digest(session, top_n=top_n))
+    delivery = Delivery(build_digest(session, top_n=top_n, problems=problems))
     for notifier in notifiers:
         try:
             notifier.send(delivery.digest)

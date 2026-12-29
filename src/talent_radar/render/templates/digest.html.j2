@@ -8,6 +8,14 @@
 {# Styles are inline because many email clients drop <style> blocks. #}
 <body style="margin: 0 auto; max-width: 640px; padding: 16px; font-family: Arial, sans-serif; font-size: 15px; line-height: 1.45; color: #222; background: #fff;">
 <h1 style="font-size: 20px;">Talent Radar: {{ day }}</h1>
+{% if digest.problems %}
+<p style="margin-bottom: 0;"><strong>Something went wrong in this run:</strong></p>
+<ul style="margin-top: 4px;">
+{% for problem in digest.problems %}
+<li>{{ problem }}</li>
+{% endfor %}
+</ul>
+{% endif %}
 {% if digest.jobs %}
 <h2 style="font-size: 17px;">Top new matches</h2>
 {% for job in digest.jobs %}
