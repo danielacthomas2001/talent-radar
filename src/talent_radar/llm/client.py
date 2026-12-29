@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from datetime import time as clock_time
 from decimal import Decimal
@@ -48,14 +50,23 @@ class LLMOutputError(Exception):
 class BudgetExceeded(Exception):
     """The next call could pass the spending limit, so it was not made."""
 
-    def __init__(self, *, spent: Decimal, estimate: Decimal, limit: Decimal) -> None:
+    def __init__(
+        self,
+        *,
+        spent: Decimal,
+        estimate: Decimal,
+        limit: Decimal,
+        reserved: Decimal = Decimal(0),
+    ) -> None:
+        in_progress = f" (plus up to ${reserved:.4f} for calls in progress)" if reserved else ""
         super().__init__(
-            f"LLM budget reached: ${spent:.4f} spent today, and the next call could cost up to "
-            f"${estimate:.4f}, which would pass the ${limit:.2f} limit."
+            f"LLM budget reached: ${spent:.4f} spent today{in_progress}, and the next call "
+            f"could cost up to ${estimate:.4f}, which would pass the ${limit:.2f} limit."
         )
         self.spent = spent
         self.estimate = estimate
         self.limit = limit
+        self.reserved = reserved
 
 
 class LLMClient:
@@ -63,6 +74,8 @@ class LLMClient:
 
     `max_cost_usd` replaces `MAX_DAILY_COST_USD` for this client. Like the setting, it is
     compared with everything spent today, not only with what this client spends.
+
+    Threads can share a client if `call_logger` is thread-safe (`DbCallLogger` is not).
     """
 
     def __init__(
@@ -84,6 +97,8 @@ class LLMClient:
         self._call_logger = call_logger
         self._prices = prices
         self._api_key = api_key
+        self._budget_lock = threading.Lock()
+        self._reserved = Decimal(0)
 
     def complete_structured(
         self,
@@ -108,38 +123,90 @@ class LLMClient:
         schema_text = json.dumps(schema.model_json_schema())
 
         for attempt in range(2):
-            self._check_budget(price, attempt_prompt, schema_text, system=system)
-            started = time.perf_counter()
-            usage = TokenUsage(tokens_in=0, tokens_out=0)
-            try:
-                result = self._provider.complete_structured(
-                    model=model, prompt=attempt_prompt, schema=schema, system=system
-                )
-                usage = result.usage
-                _require_complete(result.incomplete_reason, stage)
-                parsed = schema.model_validate(result.data)
-            except ValidationError as error:
-                last_error = self._safe_text(str(error))
+            with self._reserve_budget(price, attempt_prompt, schema_text, system=system):
+                started = time.perf_counter()
+                usage = TokenUsage(tokens_in=0, tokens_out=0)
+                try:
+                    result = self._provider.complete_structured(
+                        model=model, prompt=attempt_prompt, schema=schema, system=system
+                    )
+                    usage = result.usage
+                    _require_complete(result.incomplete_reason, stage)
+                    parsed = schema.model_validate(result.data)
+                except ValidationError as error:
+                    last_error = self._safe_text(str(error))
+                    self._log_attempt(
+                        stage=stage,
+                        model=model,
+                        price=price,
+                        usage=usage,
+                        started=started,
+                        success=False,
+                        error=last_error,
+                        prompt_version=prompt_version,
+                        job_id=job_id,
+                        run_id=run_id,
+                    )
+                    if attempt == 0:
+                        attempt_prompt = (
+                            f"{prompt}\n\n{_RETRY_INSTRUCTION.format(error=last_error)}"
+                        )
+                        continue
+                    raise LLMOutputError(
+                        f"Structured output failed validation twice for stage {stage!r}: "
+                        f"{last_error}"
+                    ) from error
+                except Exception as error:
+                    safe_error = self._safe_text(str(error))
+                    self._log_attempt(
+                        stage=stage,
+                        model=model,
+                        price=price,
+                        usage=usage,
+                        started=started,
+                        success=False,
+                        error=safe_error,
+                        prompt_version=prompt_version,
+                        job_id=job_id,
+                        run_id=run_id,
+                    )
+                    raise
+
                 self._log_attempt(
                     stage=stage,
                     model=model,
                     price=price,
                     usage=usage,
                     started=started,
-                    success=False,
-                    error=last_error,
+                    success=True,
+                    error=None,
                     prompt_version=prompt_version,
                     job_id=job_id,
                     run_id=run_id,
                 )
-                if attempt == 0:
-                    attempt_prompt = f"{prompt}\n\n{_RETRY_INSTRUCTION.format(error=last_error)}"
-                    continue
-                raise LLMOutputError(
-                    f"Structured output failed validation twice for stage {stage!r}: {last_error}"
-                ) from error
+                return parsed
+
+        raise LLMOutputError(f"Structured output failed for stage {stage!r}: {last_error}")
+
+    def complete_text(
+        self,
+        prompt: str,
+        *,
+        stage: Stage,
+        prompt_version: str | None = None,
+        job_id: int | None = None,
+        run_id: int | None = None,
+    ) -> str:
+        model = self._model_for(stage)
+        price = self._prices.price_for(model)
+        with self._reserve_budget(price, prompt):
+            started = time.perf_counter()
+            usage = TokenUsage(tokens_in=0, tokens_out=0)
+            try:
+                result = self._provider.complete_text(model=model, prompt=prompt)
+                usage = result.usage
+                _require_complete(result.incomplete_reason, stage)
             except Exception as error:
-                safe_error = self._safe_text(str(error))
                 self._log_attempt(
                     stage=stage,
                     model=model,
@@ -147,7 +214,7 @@ class LLMClient:
                     usage=usage,
                     started=started,
                     success=False,
-                    error=safe_error,
+                    error=self._safe_text(str(error)),
                     prompt_version=prompt_version,
                     job_id=job_id,
                     run_id=run_id,
@@ -166,56 +233,7 @@ class LLMClient:
                 job_id=job_id,
                 run_id=run_id,
             )
-            return parsed
-
-        raise LLMOutputError(f"Structured output failed for stage {stage!r}: {last_error}")
-
-    def complete_text(
-        self,
-        prompt: str,
-        *,
-        stage: Stage,
-        prompt_version: str | None = None,
-        job_id: int | None = None,
-        run_id: int | None = None,
-    ) -> str:
-        model = self._model_for(stage)
-        price = self._prices.price_for(model)
-        self._check_budget(price, prompt)
-        started = time.perf_counter()
-        usage = TokenUsage(tokens_in=0, tokens_out=0)
-        try:
-            result = self._provider.complete_text(model=model, prompt=prompt)
-            usage = result.usage
-            _require_complete(result.incomplete_reason, stage)
-        except Exception as error:
-            self._log_attempt(
-                stage=stage,
-                model=model,
-                price=price,
-                usage=usage,
-                started=started,
-                success=False,
-                error=self._safe_text(str(error)),
-                prompt_version=prompt_version,
-                job_id=job_id,
-                run_id=run_id,
-            )
-            raise
-
-        self._log_attempt(
-            stage=stage,
-            model=model,
-            price=price,
-            usage=usage,
-            started=started,
-            success=True,
-            error=None,
-            prompt_version=prompt_version,
-            job_id=job_id,
-            run_id=run_id,
-        )
-        return result.text
+            return result.text
 
     def _model_for(self, stage: Stage) -> str:
         """The stage's model. Fails if the stage needs a provider this client can't use."""
@@ -230,10 +248,15 @@ class LLMClient:
             )
         return settings.model_for_stage(stage)
 
-    def _check_budget(self, price: ModelPrice, *texts: str, system: str | None = None) -> None:
-        """Raise `BudgetExceeded` if today's spend plus this call's worst case passes the limit.
+    @contextmanager
+    def _reserve_budget(
+        self, price: ModelPrice, *texts: str, system: str | None = None
+    ) -> Iterator[None]:
+        """Hold this call's worst-case cost until its real cost is logged.
 
-        The worst case is a full-length answer and no cache hit on `system`.
+        Raises `BudgetExceeded` if today's spend, the calls in progress on other threads and
+        this call could together pass the limit. The worst case is a full-length answer and no
+        cache hit on `system`.
         """
         system_tokens = _estimate_tokens(system or "")
         estimate = compute_cost(
@@ -242,9 +265,18 @@ class LLMClient:
             tokens_out=self._provider.max_tokens,
             cache_write_tokens=system_tokens,
         )
-        spent = self._call_logger.cost_since(_start_of_today())
-        if spent + estimate > self._cost_limit:
-            raise BudgetExceeded(spent=spent, estimate=estimate, limit=self._cost_limit)
+        with self._budget_lock:
+            spent = self._call_logger.cost_since(_start_of_today())
+            if spent + self._reserved + estimate > self._cost_limit:
+                raise BudgetExceeded(
+                    spent=spent, estimate=estimate, limit=self._cost_limit, reserved=self._reserved
+                )
+            self._reserved += estimate
+        try:
+            yield
+        finally:
+            with self._budget_lock:
+                self._reserved -= estimate
 
     def _log_attempt(
         self,

@@ -544,3 +544,37 @@ def test_live_structured_output_with_numeric_limits() -> None:
 
     assert result.fit_score == 70
     assert log.records[-1].cost_usd > 0
+
+
+def test_budget_counts_calls_in_progress() -> None:
+    """Two calls that fit one at a time don't both start when together they could overspend."""
+
+    class NestedProvider:
+        max_tokens = 1000
+        blocked: BudgetExceeded | None = None
+
+        def complete_text(self, *, model: str, prompt: str) -> TextProviderResult:
+            # Stands in for a second thread calling while this call is still running.
+            try:
+                client.complete_text("second", stage="assess")
+            except BudgetExceeded as error:
+                self.blocked = error
+            return TextProviderResult("ok", TokenUsage(tokens_in=10, tokens_out=10))
+
+    provider = NestedProvider()
+    client = LLMClient(
+        settings=make_settings(),
+        provider=provider,
+        call_logger=MemoryCallLogger(),
+        prices=load_price_table(REPO_ROOT / "config" / "llm_prices.yaml"),
+        max_cost_usd=0.015,  # one call can cost up to about $0.010
+    )
+
+    assert client.complete_text("first", stage="assess") == "ok"
+    assert provider.blocked is not None
+    assert provider.blocked.reserved > 0
+    assert "calls in progress" in str(provider.blocked)
+
+    # The hold is released once the call is logged.
+    provider.blocked = None
+    assert client.complete_text("third", stage="assess") == "ok"

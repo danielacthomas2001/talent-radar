@@ -1,13 +1,16 @@
 """Score jobs that passed the hard filters against the experience bank (S5.4).
 
 The LLM collects evidence, `fit.py` checks it and computes the score. Every job is committed on
-its own, so a crash loses at most one job and never the record of money already spent.
+its own, so a crash loses only the calls in progress (`SCORE_CONCURRENCY` at most).
 """
 
 from __future__ import annotations
 
 import logging
+import threading
+from collections import deque
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -31,7 +34,6 @@ from talent_radar.db.repository import transition_status
 from talent_radar.llm.call_log import CallRecord, DbCallLogger
 from talent_radar.llm.client import (
     BudgetExceeded,
-    LLMClient,
     LLMOutputError,
     _start_of_today,
     build_llm_client,
@@ -100,16 +102,45 @@ class ScoreRunResult:
         }
 
 
-class _TrackingCallLogger(DbCallLogger):
-    """Also keeps this run's records, because the client returns only the parsed answer."""
+class _BufferedCallLogger:
+    """Collects call records from worker threads for the main thread to save.
+
+    A database session can't be shared between threads, so `log()` and `cost_since()`, which
+    workers call, only touch memory. `save()` and the constructor are for the main thread.
+    """
 
     def __init__(self, session: Session) -> None:
-        super().__init__(session)
-        self.records: list[CallRecord] = []
+        self._db = DbCallLogger(session)
+        self._lock = threading.Lock()
+        self._unsaved: list[CallRecord] = []
+        self.saved: list[CallRecord] = []
+        self._day = _start_of_today()
+        self._spent_in_db = self._db.cost_since(self._day)
 
     def log(self, record: CallRecord) -> None:
-        super().log(record)
-        self.records.append(record)
+        with self._lock:
+            self._unsaved.append(record)
+
+    def cost_since(self, start: datetime) -> Decimal:
+        with self._lock:
+            # After midnight the stored total is yesterday's, until the next save refreshes it.
+            in_db = self._spent_in_db if start == self._day else Decimal(0)
+            return in_db + _total_cost([r for r in self._unsaved if r.created_at >= start])
+
+    def save(self, job_id: int) -> list[CallRecord]:
+        """Write a finished job's records to the database and return them."""
+        with self._lock:
+            records = [record for record in self._unsaved if record.job_id == job_id]
+        for record in records:
+            self._db.log(record)
+        day = _start_of_today()
+        spent = self._db.cost_since(day)
+        # Swap both together, so no record is ever missing from `cost_since()`.
+        with self._lock:
+            self._unsaved = [record for record in self._unsaved if record.job_id != job_id]
+            self._day, self._spent_in_db = day, spent
+        self.saved.extend(records)
+        return records
 
 
 def build_assess_prompt(
@@ -138,31 +169,20 @@ def build_assess_prompt(
     return AssessPrompt(system=system.strip(), job=replace(loaded, text=per_job.strip()))
 
 
-def assess_job(
-    client: LLMClient,
-    prompt: AssessPrompt,
-    bank: ExperienceBank,
-    job: Job,
-    locations: list[str],
-    *,
-    run_id: int | None = None,
-) -> tuple[JobEvidence, FitResult]:
-    """Assess one job without touching the database."""
-    evidence = client.complete_structured(
-        prompt.job.render(
-            company=job.company_name,
-            title=job.title,
-            locations="; ".join(locations) or "not listed",
-            pay=_format_pay(job),
-            description=job.description_text,
-        ),
-        JobEvidence,
-        stage="assess",
-        system=prompt.system,
-        prompt_version=prompt.version,
-        job_id=job.id,
-        run_id=run_id,
+def render_job(prompt: AssessPrompt, job: Job, locations: list[str]) -> str:
+    return prompt.job.render(
+        company=job.company_name,
+        title=job.title,
+        locations="; ".join(locations) or "not listed",
+        pay=_format_pay(job),
+        description=job.description_text,
     )
+
+
+def judge(
+    bank: ExperienceBank, job: Job, locations: list[str], evidence: JobEvidence
+) -> tuple[JobEvidence, FitResult]:
+    """Check the model's evidence about `job`, then score it."""
     checked = check_evidence(evidence, bank, f"{job.title}\n{job.description_text}")
     preferred_city = bank.preferences.locations[:1]
     in_city = any(_matches_preference(place, preferred_city) for place in locations)
@@ -194,8 +214,11 @@ def run_scoring(
     `run_id` adds the results to an existing run (the filter step's). `rescore` also scores
     jobs that already have an assessment, adding a new one and keeping the old.
     `on_progress(done, total, cost_so_far)` is called after each job.
+
+    `SCORE_CONCURRENCY` calls run at once. When the run stops early, or on Ctrl+C, calls already
+    in progress are finished and saved, because they are paid for either way.
     """
-    calls = _TrackingCallLogger(session)
+    calls = _BufferedCallLogger(session)
     client = build_llm_client(settings, calls, max_cost_usd=max_cost_usd)
     prompt = build_assess_prompt(bank)
     model = settings.model_for_stage("assess")
@@ -210,53 +233,90 @@ def run_scoring(
     result = ScoreRunResult(pending=len(jobs), run_id=run.id)
     session.commit()
 
-    failures_in_a_row = 0
     batch = jobs if limit is None else jobs[:limit]
-    for done, job in enumerate(batch, start=1):
-        calls_before = len(calls.records)
-        try:
-            evidence, fit = assess_job(
-                client, prompt, bank, job, _all_locations(session, job), run_id=run.id
-            )
-        except BudgetExceeded as error:
-            result.budget_reached = True
-            result.stopped = str(error)
-            result.errors.append({"error": str(error)})
-            break
-        except LLMOutputError as error:
-            failures_in_a_row = 0
-            result.errored += 1
-            result.errors.append({"job_id": job.id, "error": str(error)})
-            # A failed re-score leaves the job's earlier assessment standing.
-            if job.status == JobStatus.NEW:
-                transition_status(job, JobStatus.ERRORED, reason=str(error))
-        except (ConfigError, SQLAlchemyError):
-            raise
-        except Exception as error:
-            # The provider failed, not this job, so it stays `new` for the next run.
-            failures_in_a_row += 1
-            result.provider_failures += 1
-            message = calls.records[-1].error if len(calls.records) > calls_before else None
-            message = message or type(error).__name__
-            result.errors.append({"job_id": job.id, "error": message})
-            logger.warning("scoring call failed", extra={"job_id": job.id, "error": message})
-            if failures_in_a_row >= MAX_PROVIDER_FAILURES:
-                result.stopped = f"{failures_in_a_row} LLM calls failed in a row: {message}"
-        else:
-            failures_in_a_row = 0
-            used = calls.records[calls_before:]
-            session.add(_to_assessment(job, evidence, fit, used, model, prompt.version))
-            if job.status == JobStatus.NEW:
-                transition_status(job, JobStatus.SCORED)
-            result.scored.append(ScoredJob(job.id, job.company_name, job.title, job.url, fit))
-        session.commit()
-        if on_progress is not None:
-            on_progress(done, len(batch), _total_cost(calls.records))
-        if result.stopped is not None:
-            break
+    waiting = deque(batch)
+    in_progress: dict[Future[JobEvidence], tuple[Job, list[str]]] = {}
+    done = 0
+    failures_in_a_row = 0
+
+    # Workers only call the LLM. Everything that touches the session stays on this thread.
+    with ThreadPoolExecutor(max_workers=settings.score_concurrency) as pool:
+        while True:
+            # The first job runs alone, so the rest can reuse the profile it puts in the cache.
+            slots = settings.score_concurrency if done else 1
+            while waiting and result.stopped is None and len(in_progress) < slots:
+                job = waiting.popleft()
+                locations = _all_locations(session, job)
+                future = pool.submit(
+                    client.complete_structured,
+                    render_job(prompt, job, locations),
+                    JobEvidence,
+                    stage="assess",
+                    system=prompt.system,
+                    prompt_version=prompt.version,
+                    job_id=job.id,
+                    run_id=run.id,
+                )
+                in_progress[future] = (job, locations)
+            if not in_progress:
+                break
+            try:
+                finished, _ = wait(in_progress, return_when=FIRST_COMPLETED)
+            except KeyboardInterrupt:
+                if result.stopped is not None:
+                    raise  # second Ctrl+C: don't wait
+                result.stopped = "interrupted"
+                logger.warning("stopping", extra={"calls_in_progress": len(in_progress)})
+                continue
+
+            for future in finished:
+                job, locations = in_progress.pop(future)
+                records = calls.save(job.id)
+                try:
+                    evidence, fit = judge(bank, job, locations, future.result())
+                except BudgetExceeded as error:
+                    # Calls already in progress can hit the limit too; one report is enough.
+                    if not result.budget_reached:
+                        result.budget_reached = True
+                        result.errors.append({"error": str(error)})
+                    result.stopped = result.stopped or str(error)
+                    session.commit()
+                    continue
+                except LLMOutputError as error:
+                    failures_in_a_row = 0
+                    result.errored += 1
+                    result.errors.append({"job_id": job.id, "error": str(error)})
+                    # A failed re-score leaves the job's earlier assessment standing.
+                    if job.status == JobStatus.NEW:
+                        transition_status(job, JobStatus.ERRORED, reason=str(error))
+                except (ConfigError, SQLAlchemyError):
+                    raise
+                except Exception as error:
+                    # The provider failed, not this job, so it stays `new` for the next run.
+                    failures_in_a_row += 1
+                    result.provider_failures += 1
+                    message = (records[-1].error if records else None) or type(error).__name__
+                    result.errors.append({"job_id": job.id, "error": message})
+                    logger.warning(
+                        "scoring call failed", extra={"job_id": job.id, "error": message}
+                    )
+                    if failures_in_a_row >= MAX_PROVIDER_FAILURES and result.stopped is None:
+                        result.stopped = f"{failures_in_a_row} LLM calls failed in a row: {message}"
+                else:
+                    failures_in_a_row = 0
+                    session.add(_to_assessment(job, evidence, fit, records, model, prompt.version))
+                    if job.status == JobStatus.NEW:
+                        transition_status(job, JobStatus.SCORED)
+                    result.scored.append(
+                        ScoredJob(job.id, job.company_name, job.title, job.url, fit)
+                    )
+                session.commit()
+                done += 1
+                if on_progress is not None:
+                    on_progress(done, len(batch), _total_cost(calls.saved))
 
     result.remaining = result.pending - len(result.scored) - result.errored
-    result.cost_usd = _total_cost(calls.records)
+    result.cost_usd = _total_cost(calls.saved)
     result.spent_today_usd = calls.cost_since(_start_of_today())
     run.counts = {**(run.counts or {}), **result.counts()}
     run.errors = [*(run.errors or []), *result.errors]

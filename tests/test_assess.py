@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -44,6 +45,7 @@ def settings() -> Settings:
         database_url="postgresql+psycopg://u:p@localhost:5432/db",
         llm_model_default="claude-haiku-5-5",
         max_daily_cost_usd=1,
+        score_concurrency=1,
     )
 
 
@@ -320,3 +322,91 @@ def test_prompt_puts_profile_in_shared_prefix(bank: ExperienceBank) -> None:
     assert bank.person.name not in prompt.system
     assert "{description}" in prompt.job.text
     assert "{" not in prompt.system
+
+
+class ParallelProvider:
+    """Answers wait for each other (up to `together` at once) and count how many overlap."""
+
+    max_tokens = 1000
+
+    def __init__(self, answer: object, together: int) -> None:
+        self._answer = answer
+        self._barrier = threading.Barrier(together)
+        self._lock = threading.Lock()
+        self.calls = 0
+        self.active = 0
+        self.most_active = 0
+
+    def complete_structured(self, **_kwargs: object) -> StructuredProviderResult:
+        with self._lock:
+            self.calls += 1
+            first = self.calls == 1
+            self.active += 1
+            self.most_active = max(self.most_active, self.active)
+        try:
+            if not first:  # the first job runs alone
+                self._barrier.wait(timeout=5)
+        finally:
+            with self._lock:
+                self.active -= 1
+        return StructuredProviderResult(self._answer, TokenUsage(tokens_in=1000, tokens_out=200))
+
+
+@pytest.mark.db
+def test_jobs_are_scored_in_parallel_and_every_call_is_saved(
+    db_session: Session, settings, bank, answer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = ParallelProvider(answer, together=3)
+    monkeypatch.setattr("talent_radar.llm.client.build_provider", lambda _: provider)
+    jobs = [add_job(db_session, str(number)) for number in range(7)]
+    parallel = settings.model_copy(update={"score_concurrency": 3})
+
+    result = run_scoring(db_session, parallel, bank)
+
+    logged = db_session.scalars(select(LlmCall)).all()
+    assert provider.most_active == 3
+    assert all(job.status == JobStatus.SCORED for job in jobs)
+    assert {call.job_id for call in logged} == {job.id for job in jobs}
+    assert len(logged) == len(db_session.scalars(select(Assessment)).all()) == 7
+    assert result.cost_usd == result.spent_today_usd == sum(call.cost_usd for call in logged)
+
+
+@pytest.mark.db
+def test_parallel_budget_stop_reports_once_and_leaves_the_rest_new(
+    db_session: Session, settings, bank, answer, fake_llm: FakeLLMClient
+) -> None:
+    fake_llm.set_response("assess", [answer, BUDGET])
+    jobs = [add_job(db_session, str(number)) for number in range(8)]
+    parallel = settings.model_copy(update={"score_concurrency": 4})
+
+    result = run_scoring(db_session, parallel, bank)
+
+    assert jobs[0].status == JobStatus.SCORED
+    assert all(job.status == JobStatus.NEW for job in jobs[1:])
+    assert result.remaining == 7
+    assert len(result.errors) == 1
+    assert len(fake_llm.calls) <= 5
+
+
+@pytest.mark.db
+def test_ctrl_c_saves_calls_in_progress(
+    db_session: Session, settings, bank, answer, fake_llm: FakeLLMClient, monkeypatch
+) -> None:
+    fake_llm.set_response("assess", answer)
+    jobs = [add_job(db_session, str(number)) for number in range(3)]
+    real_wait, interrupts = assess.wait, [KeyboardInterrupt()]
+
+    def interrupted_wait(*args, **kwargs):
+        if interrupts:
+            raise interrupts.pop()
+        return real_wait(*args, **kwargs)
+
+    monkeypatch.setattr(assess, "wait", interrupted_wait)
+
+    result = run_scoring(db_session, settings, bank)
+
+    assert [job.status for job in jobs] == [JobStatus.SCORED, JobStatus.NEW, JobStatus.NEW]
+    assert result.stopped == "interrupted"
+    run = db_session.get(Run, result.run_id)
+    assert run is not None
+    assert run.finished_at is not None

@@ -212,7 +212,7 @@ Provider errors, such as network failures, are logged and re-raised unchanged.
 
 - **Stages:** `extract`, `assess`, `tailor`, `verify`. Each uses `LLM_MODEL_<STAGE>`, falling back to `LLM_MODEL_DEFAULT`. Every model needs an entry in `config/llm_prices.yaml`.
 - **Provider:** Anthropic only. `LLM_PROVIDER=openai` and the `LLM_VERIFY_PROVIDER` / `LLM_VERIFY_API_KEY` settings exist but raise `ConfigError` when used.
-- **Budget:** checked before every attempt, retries included. The worst case assumes a full-length answer (8,192 tokens, thinking included) and no cache hit. The day resets at local midnight.
+- **Budget:** checked before every attempt, retries included. The worst case assumes a full-length answer (8,192 tokens, thinking included) and no cache hit. Calls in progress on other threads count at their worst case until their real cost is logged. The day resets at local midnight.
 - **Caching:** put text shared by many calls, such as the profile, in `system=`. It is sent first and marked for Anthropic's cache. Anything that varies per job goes in `prompt`.
 - **Logging:** `CallLogger` is passed in: `DbCallLogger` for real use, `MemoryCallLogger` in client tests. The API key is redacted from logged errors.
 - **Prompts:** `load_prompt("assess")` returns the highest version of `prompts/assess_v<N>.md`. `.render(**values)` fills the placeholders and fails if one is missing. Store `.prompt_version` (e.g. `assess_v1`) with results. Write literal braces as `{{` and `}}`.
@@ -309,6 +309,8 @@ These rules and numbers are personal and live as constants in `fit.py`. They wer
 
 **Run behavior**
 - Order: company `priority`, then newest `posted_at` (else `first_seen_at`). Jobs with no company come last.
+- `SCORE_CONCURRENCY` jobs (default 5) are scored at once. Worker threads only call the LLM; the main thread does all database work, and `_BufferedCallLogger` carries the call records across. The first job runs alone so the others can reuse the cached profile.
+- When a run stops early, or on Ctrl+C, calls in progress are finished and saved. A second Ctrl+C doesn't save them.
 - Each job is committed on its own. Filter and scoring results share one `runs` row, including `total_cost_usd`.
 - `LLMOutputError` marks the job `errored`. `--retry-errored` moves those back to `new` before filtering.
 - `BudgetExceeded` ends the run and leaves the rest `new` (`counts.budget_reached`).
@@ -323,7 +325,7 @@ Things that are easy to get wrong. Some are deliberate and some are limitations.
 
 **Transactions**
 - `ingest` runs in **one transaction**. If the process dies or an exception escapes, every company's results from that run are lost.
-- `DbCallLogger` doesn't commit. A rollback erases the record of money already spent, and the daily budget then under-counts. **LLM stages should commit after each job.**
+- `DbCallLogger` doesn't commit. A rollback erases the record of money already spent, and the daily budget then under-counts. **LLM stages should commit after each job.** It also can't be shared between threads.
 
 **Budget**
 - `max_cost_usd` replaces the daily limit but is still compared with **everything spent today**. It is not a separate allowance for one run.

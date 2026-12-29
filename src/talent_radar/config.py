@@ -65,6 +65,7 @@ class Settings(BaseSettings):
 
     embedding_model: str | None = None
     max_daily_cost_usd: float = Field(default=1.0, ge=0)
+    score_concurrency: int = Field(default=5, ge=1, le=20)
 
     digest_channel: Literal["email", "webhook"] = "email"
     digest_to: str | None = None
