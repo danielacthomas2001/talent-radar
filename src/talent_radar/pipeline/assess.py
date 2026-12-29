@@ -7,6 +7,7 @@ its own, so a crash loses at most one job and never the record of money already 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -28,7 +29,13 @@ from talent_radar.db.models import (
 )
 from talent_radar.db.repository import transition_status
 from talent_radar.llm.call_log import CallRecord, DbCallLogger
-from talent_radar.llm.client import BudgetExceeded, LLMClient, LLMOutputError, build_llm_client
+from talent_radar.llm.client import (
+    BudgetExceeded,
+    LLMClient,
+    LLMOutputError,
+    _start_of_today,
+    build_llm_client,
+)
 from talent_radar.llm.prompts import LoadedPrompt, PromptError, load_prompt
 from talent_radar.pipeline.filters import _matches_preference
 from talent_radar.pipeline.fit import FitResult, JobEvidence, check_evidence, score_evidence
@@ -69,7 +76,8 @@ class ScoreRunResult:
     errored: int = 0
     provider_failures: int = 0
     remaining: int = 0
-    cost_usd: Decimal = Decimal(0)
+    cost_usd: Decimal = Decimal(0)  # this run
+    spent_today_usd: Decimal = Decimal(0)  # every logged call since midnight
     stopped: str | None = None  # why the run ended early
     budget_reached: bool = False
     scored: list[ScoredJob] = field(default_factory=list)
@@ -179,11 +187,13 @@ def run_scoring(
     max_cost_usd: float | None = None,
     rescore: bool = False,
     run_id: int | None = None,
+    on_progress: Callable[[int, int, Decimal], None] | None = None,
 ) -> ScoreRunResult:
     """Score active `new` jobs, best companies first. Run `run_filters()` before this.
 
     `run_id` adds the results to an existing run (the filter step's). `rescore` also scores
     jobs that already have an assessment, adding a new one and keeping the old.
+    `on_progress(done, total, cost_so_far)` is called after each job.
     """
     calls = _TrackingCallLogger(session)
     client = build_llm_client(settings, calls, max_cost_usd=max_cost_usd)
@@ -202,7 +212,7 @@ def run_scoring(
 
     failures_in_a_row = 0
     batch = jobs if limit is None else jobs[:limit]
-    for job in batch:
+    for done, job in enumerate(batch, start=1):
         calls_before = len(calls.records)
         try:
             evidence, fit = assess_job(
@@ -240,11 +250,14 @@ def run_scoring(
                 transition_status(job, JobStatus.SCORED)
             result.scored.append(ScoredJob(job.id, job.company_name, job.title, job.url, fit))
         session.commit()
+        if on_progress is not None:
+            on_progress(done, len(batch), _total_cost(calls.records))
         if result.stopped is not None:
             break
 
     result.remaining = result.pending - len(result.scored) - result.errored
-    result.cost_usd = sum((record.cost_usd for record in calls.records), Decimal(0))
+    result.cost_usd = _total_cost(calls.records)
+    result.spent_today_usd = calls.cost_since(_start_of_today())
     run.counts = {**(run.counts or {}), **result.counts()}
     run.errors = [*(run.errors or []), *result.errors]
     run.total_cost_usd = (run.total_cost_usd or Decimal(0)) + result.cost_usd
@@ -257,6 +270,7 @@ def format_score_summary(result: ScoreRunResult, *, top: int = 20) -> str:
     lines = ["fit scoring"]
     lines.extend(f"  {name:<18} {count}" for name, count in result.counts().items())
     lines.append(f"  {'cost':<18} ${result.cost_usd:.4f}")
+    lines.append(f"  {'spent today':<18} ${result.spent_today_usd:.4f}")
     if result.stopped:
         lines.append(f"  stopped early: {result.stopped}")
     order = [FitDecision.APPLY, FitDecision.MAYBE]
@@ -273,6 +287,10 @@ def format_score_summary(result: ScoreRunResult, *, top: int = 20) -> str:
             f"#{item.job_id} {item.company}: {item.title}{note}"
         )
     return "\n".join(lines)
+
+
+def _total_cost(records: list[CallRecord]) -> Decimal:
+    return sum((record.cost_usd for record in records), Decimal(0))
 
 
 def _jobs_to_score(session: Session, *, rescore: bool) -> list[Job]:
@@ -339,7 +357,7 @@ def _to_assessment(
         reasoning=evidence.reasoning,
         tokens_in=sum(call.tokens_in for call in calls),
         tokens_out=sum(call.tokens_out for call in calls),
-        cost_usd=sum((call.cost_usd for call in calls), Decimal(0)),
+        cost_usd=_total_cost(calls),
     )
 
 

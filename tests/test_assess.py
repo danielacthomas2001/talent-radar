@@ -257,7 +257,10 @@ def test_tokens_and_cost_come_from_the_real_client(
     monkeypatch.setattr("talent_radar.llm.client.build_provider", lambda _: StubProvider())
     add_job(db_session, "one")
 
-    result = run_scoring(db_session, settings, bank)
+    progress: list[tuple[int, int, Decimal]] = []
+    result = run_scoring(
+        db_session, settings, bank, on_progress=lambda *step: progress.append(step)
+    )
 
     stored = db_session.scalars(select(Assessment)).one()
     call = db_session.scalars(select(LlmCall)).one()
@@ -266,6 +269,9 @@ def test_tokens_and_cost_come_from_the_real_client(
     assert (stored.tokens_in, stored.tokens_out) == (1000, 200)
     assert stored.cost_usd == call.cost_usd == result.cost_usd > 0
     assert call.run_id == result.run_id
+    assert progress == [(1, 1, result.cost_usd)]
+    assert result.spent_today_usd == result.cost_usd
+    assert "spent today" in format_score_summary(result)
 
 
 @pytest.mark.db
@@ -295,6 +301,8 @@ def test_cli_retries_errored_jobs(
 
     assert result.exit_code == 0, result.output
     assert job.status == JobStatus.SCORED
+    assert "scored 1/1" in result.output
+    assert "elapsed" in result.output
     assert db_session.scalars(select(Run).order_by(Run.id.desc())).first().counts["checked"] == 1
 
 

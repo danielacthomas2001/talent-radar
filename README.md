@@ -55,7 +55,7 @@ Implemented commands:
 - `uv run talent-radar ingest` — import the seed watchlist and pull jobs from Greenhouse, Lever, and Ashby boards.
 - `uv run talent-radar detect-ats <url>` — detect a company's ATS from a careers or board URL and print a YAML snippet for `config/companies.yaml`. Prints `unknown / unsupported ATS` when no supported board is found.
 - `uv run talent-radar profile check` — validate `PROFILE_PATH` (default `profile/experience_bank.yaml`) and print a short summary. Copy `profile/experience_bank.example.yaml` to that path before the first check.
-- `uv run talent-radar score [--dry-run] [--refilter] [--limit N] [--max-cost USD] [--rescore] [--retry-errored]` — apply hard filters to active `new` jobs, group the same role posted in several locations, then score what's left with the LLM (this costs money). `--dry-run` prints filter counts only: it saves nothing and makes no LLM calls. `--max-cost` replaces `MAX_DAILY_COST_USD` for the run and counts everything spent today.
+- `uv run talent-radar score [--dry-run] [--refilter] [--limit N] [--max-cost USD] [--rescore] [--retry-errored]` — apply hard filters to active `new` jobs, group the same role posted in several locations, then score what's left with the LLM (this costs money), printing progress, cost and elapsed time. `--dry-run` prints filter counts only: it saves nothing and makes no LLM calls. `--max-cost` replaces `MAX_DAILY_COST_USD` for the run and counts everything spent today.
 
 The experience bank schema lives in `talent_radar.profile`. Tests load `profile/experience_bank.example.yaml`, never the real file.
 

@@ -397,8 +397,6 @@ def format_filter_summary(result: FilterRunResult) -> str:
             f"  {'refiltered':<16} {result.refiltered}",
         ]
     )
-    if not result.dry_run:
-        lines.append("  scoring is not implemented yet; passing jobs stay new")
     return "\n".join(lines)
 
 

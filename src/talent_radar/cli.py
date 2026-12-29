@@ -1,5 +1,8 @@
 """The `talent-radar` command line."""
 
+import time
+from decimal import Decimal
+
 import typer
 
 from talent_radar.config import ConfigError, get_settings
@@ -25,6 +28,18 @@ def main(
 
 def _not_implemented() -> None:
     typer.echo("not implemented")
+
+
+def _format_duration(seconds: float) -> str:
+    minutes, secs = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes:02d}m {secs:02d}s"
+    return f"{minutes}m {secs:02d}s" if minutes else f"{secs}s"
+
+
+def _print_elapsed(started: float) -> None:
+    typer.echo(f"  {'elapsed':<18} {_format_duration(time.monotonic() - started)}")
 
 
 def _print_ingest_summary(result: IngestResult) -> None:
@@ -76,6 +91,7 @@ def detect_ats_command(url: str) -> None:
 @app.command()
 def ingest() -> None:
     """Fetch new postings from the company watchlist."""
+    started = time.monotonic()
     settings = get_settings()
     with (
         HttpClient(
@@ -87,6 +103,7 @@ def ingest() -> None:
     ):
         result = run_ingest(session, companies_path=settings.companies_path, http=http)
     _print_ingest_summary(result)
+    _print_elapsed(started)
 
 
 @profile_app.command("check")
@@ -132,12 +149,23 @@ def score(
     except ProfileError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
+    started = time.monotonic()
+
+    def show_progress(done: int, total: int, cost: Decimal) -> None:
+        elapsed = time.monotonic() - started
+        left = elapsed / done * (total - done)
+        typer.echo(
+            f"scored {done}/{total}  ${cost:.4f}  elapsed {_format_duration(elapsed)}"
+            f"  about {_format_duration(left)} left"
+        )
+
     with session_scope() as session:
         if retry_errored and not dry_run:
             typer.echo(f"errored jobs reopened: {reopen_errored(session)}")
         filtered = run_filters(session, bank, dry_run=dry_run, refilter=refilter)
         typer.echo(format_filter_summary(filtered))
         if dry_run:
+            _print_elapsed(started)
             return
         session.commit()
         try:
@@ -149,11 +177,13 @@ def score(
                 max_cost_usd=max_cost,
                 rescore=rescore,
                 run_id=filtered.run_id,
+                on_progress=show_progress,
             )
         except ConfigError as error:
             typer.echo(str(error), err=True)
             raise typer.Exit(code=1) from error
     typer.echo(format_score_summary(scored))
+    _print_elapsed(started)
 
 
 @app.command()
