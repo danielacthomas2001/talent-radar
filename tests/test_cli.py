@@ -42,11 +42,7 @@ def test_help_lists_all_commands() -> None:
         assert command in result.output
 
 
-STUB_COMMANDS = [
-    command
-    for command in COMMANDS
-    if command not in {"ingest", "detect-ats", "profile", "score", "digest", "shortlist", "jobs"}
-]
+STUB_COMMANDS = ["run", "tailor", "review", "label", "eval", "stats"]
 
 
 @pytest.mark.parametrize("command", STUB_COMMANDS)

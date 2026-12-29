@@ -1,6 +1,7 @@
 """The `talent-radar` command line."""
 
 import time
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
 
@@ -294,9 +295,35 @@ def review() -> None:
 
 
 @app.command("mark-applied")
-def mark_applied() -> None:
-    """Record that you submitted an application yourself."""
-    _not_implemented()
+def mark_applied(
+    job_id: int = typer.Argument(help="Job number.", min=1, max=MAX_ID),
+    channel: str | None = typer.Option(
+        None, "--channel", help='How you applied, e.g. "referral". Default: company site.'
+    ),
+    contact: str | None = typer.Option(None, "--contact", help="Who you're in touch with."),
+    note: str | None = typer.Option(None, "--note", help="Anything to remember."),
+    applied_on: Annotated[
+        datetime | None,
+        typer.Option("--date", formats=["%Y-%m-%d"], help="When you applied. Default: today."),
+    ] = None,
+) -> None:
+    """Record that you submitted an application yourself. Nothing is sent."""
+    from talent_radar.pipeline.tracking import TrackingError, record_application
+
+    try:
+        with session_scope() as session:
+            message = record_application(
+                session,
+                job_id,
+                channel=channel,
+                contact=contact,
+                note=note,
+                applied_on=applied_on.date() if applied_on else None,
+            )
+    except TrackingError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(message)
 
 
 @app.command()

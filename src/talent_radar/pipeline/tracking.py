@@ -1,8 +1,9 @@
-"""Mark the jobs I'm interested in, and list jobs in the terminal (S6.3)."""
+"""Shortlist jobs, record applications I made myself, and list jobs (S6.3, S9.3)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 
 from rich import box
 from rich.table import Table
@@ -10,13 +11,16 @@ from rich.text import Text
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from talent_radar.db.models import Assessment, FitDecision, Job, JobStatus
+from talent_radar.db.models import Application, Assessment, FitDecision, Job, JobStatus
 from talent_radar.db.repository import (
     InvalidTransition,
     latest_assessment_ids,
     transition_status,
 )
 from talent_radar.pipeline.assess import _all_locations
+
+FOLLOW_UP_BUSINESS_DAYS = 5
+DEFAULT_CHANNEL = "company site"
 
 # What `jobs list` shows unless a status is given.
 DEFAULT_STATUSES = (JobStatus.SCORED, JobStatus.SHORTLISTED)
@@ -39,10 +43,7 @@ def shortlist_job(session: Session, job_id: int, note: str | None = None) -> str
 
     The note lives in `status_reason`, so it lasts until the job's next status change.
     """
-    job = session.get(Job, job_id)
-    if job is None:
-        raise TrackingError(f"#{job_id}: there is no job with this ID")
-    label = f"#{job.id} {job.company_name}: {job.title}"
+    job, label = _find_job(session, job_id)
 
     if job.status == JobStatus.SHORTLISTED:
         if note is None:
@@ -68,6 +69,81 @@ def shortlist_job(session: Session, job_id: int, note: str | None = None) -> str
     if not job.is_active:
         lines.append("  Warning: this posting is no longer on the company's board")
     return "\n".join(lines)
+
+
+def record_application(
+    session: Session,
+    job_id: int,
+    *,
+    channel: str | None = None,
+    contact: str | None = None,
+    note: str | None = None,
+    applied_on: date | None = None,
+) -> str:
+    """Record that I applied to a job myself. Nothing is sent. Returns what happened.
+
+    A job I hadn't shortlisted is shortlisted on the way. For a job already marked applied,
+    the details given replace the saved ones.
+    """
+    if applied_on is not None and applied_on > date.today():
+        raise TrackingError(f"{applied_on} is in the future")
+    job, label = _find_job(session, job_id)
+
+    if job.status == JobStatus.APPLIED:
+        application = session.scalars(
+            select(Application).where(Application.job_id == job.id).order_by(Application.id.desc())
+        ).first()
+        if application is None:
+            raise TrackingError(f"{label} is marked applied but has no application record")
+        if channel is None and contact is None and note is None and applied_on is None:
+            return f"{label} is already marked applied\n  {job.status_reason}"
+        outcome = "application updated"
+    else:
+        shortlist_note = job.status_reason if job.status == JobStatus.SHORTLISTED else None
+        if job.status == JobStatus.DUPLICATE and job.canonical_job_id is not None:
+            raise TrackingError(
+                f"{label} is a copy of #{job.canonical_job_id}. Mark that one applied instead"
+            )
+        if job.status in {JobStatus.SCORED, JobStatus.FILTERED_OUT}:
+            transition_status(job, JobStatus.SHORTLISTED)
+        # `follow_up_due` may also become `applied`, but that means I followed up (E12).
+        if job.status not in {JobStatus.SHORTLISTED, JobStatus.APPROVED}:
+            raise TrackingError(
+                f"{label} can't be marked applied because its status is {job.status.value}"
+            )
+        transition_status(job, JobStatus.APPLIED)
+        application = Application(job_id=job.id, channel=DEFAULT_CHANNEL, notes=shortlist_note)
+        session.add(application)
+        applied_on = applied_on or date.today()
+        outcome = "marked applied"
+
+    if channel is not None:
+        application.channel = channel
+    if contact is not None:
+        application.contact_name = contact
+    if note is not None:
+        application.notes = note
+    if applied_on is not None:
+        application.applied_at = _local_noon(applied_on)
+        application.next_follow_up_at = _local_noon(
+            add_business_days(applied_on, FOLLOW_UP_BUSINESS_DAYS)
+        )
+    # Shown in the Note column of `jobs list --status applied`.
+    summary = f"applied {application.applied_at.astimezone():%Y-%m-%d} ({application.channel})"
+    if application.next_follow_up_at is not None:
+        summary += f", follow up {application.next_follow_up_at.astimezone():%Y-%m-%d}"
+    job.status_reason = summary
+    session.flush()
+    return f"{label}: {outcome}\n  {summary}"
+
+
+def add_business_days(day: date, count: int) -> date:
+    """The date `count` weekdays after `day`. Public holidays count as weekdays."""
+    while count > 0:
+        day += timedelta(days=1)
+        if day.weekday() < 5:
+            count -= 1
+    return day
 
 
 def list_jobs(
@@ -113,6 +189,19 @@ def list_jobs(
         JobRow(job, score, decision.value if decision else None, _all_locations(session, job))
         for job, score, decision in rows
     ], total
+
+
+def _find_job(session: Session, job_id: int) -> tuple[Job, str]:
+    """The job, and how to name it in messages."""
+    job = session.get(Job, job_id)
+    if job is None:
+        raise TrackingError(f"#{job_id}: there is no job with this ID")
+    return job, f"#{job.id} {job.company_name}: {job.title}"
+
+
+def _local_noon(day: date) -> datetime:
+    """Noon where I am, so the date stays the same in nearby time zones."""
+    return datetime.combine(day, time(12)).astimezone()
 
 
 def jobs_table(rows: list[JobRow]) -> Table:

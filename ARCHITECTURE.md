@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5 and S6.1–S6.3. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.3 and S9.3. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-28 (after S6.3). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-28 (after S9.3). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -22,7 +22,7 @@ Last checked against the code on 2026-12-28 (after S6.3). If a story changes som
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `shortlist` and `jobs list`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `shortlist`, `jobs list` and `mark-applied`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
 
 ## Overview
 
@@ -68,7 +68,7 @@ Solid lines are built. Dotted lines are planned.
 | Score weights, cutoffs and apply / maybe / skip rules | `pipeline/fit.py` |
 | What a scoring run does | `pipeline/assess.py` |
 | Which jobs the digest shows | `pipeline/digest.py` |
-| Shortlisting and `jobs list` | `pipeline/tracking.py` |
+| Shortlisting, applications and `jobs list` | `pipeline/tracking.py` |
 | How the digest is sent | `notify/email.py`, `notify/webhook.py`, `notify/deliver.py` |
 | How the digest looks | `render/templates/digest.html.j2`, `digest.md.j2` |
 
@@ -101,7 +101,8 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 | `runs` | One row per pipeline run, with counts and errors | Yes, by ingest, `score` and `digest` |
 | `llm_calls` | One row per LLM attempt | Yes, by `score` |
 | `assessments` | Evidence, score and decision per scoring. Several rows per job after `--rescore` | Yes, by `score` |
-| `drafts`, `applications`, `labels` | Drafts, applications, eval labels | No (E6 onwards) |
+| `applications` | Applications I made myself | Yes, by `mark-applied` |
+| `drafts`, `labels` | Drafts, eval labels | No (E7 onwards) |
 
 **Conventions**
 - Enum-like columns are `VARCHAR` with a `CHECK` constraint, and mostly `StrEnum`s in Python. Adding a value means changing the enum *and* writing a migration.
@@ -350,6 +351,14 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - **The note is stored in `status_reason`,** which the next status change overwrites. For a job shortlisted from `filtered_out`, it replaces the filter reason.
 - **Nothing undoes a shortlist.** From `shortlisted` a job can only move forward or be closed.
 - `jobs list` hides postings that have left the board. `--status` includes them, marked `(off board)`.
+
+### Applications (S9.3)
+
+- `mark-applied` only records what I did. It adds an `applications` row and moves the job to `applied`.
+- It works from `approved` and `shortlisted`. A `scored` or `filtered_out` job passes through `shortlisted` first.
+- Running it again on an `applied` job updates the details given. A new `--date` also moves the follow-up date.
+- The shortlist note becomes the application's note unless `--note` is given. `status_reason` then holds a summary of the dates, for `jobs list`.
+- Follow-up dates skip weekends but not public holidays. Nothing reminds me yet (E12).
 
 ## Gotchas
 

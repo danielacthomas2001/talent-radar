@@ -59,6 +59,7 @@ Implemented commands:
 - `uv run talent-radar digest [--preview]` — send yourself the best matches you haven't been shown yet (up to `DIGEST_TOP_N`), by email, Discord or both (`DIGEST_CHANNEL`). See `.env.example` for the settings. `--preview` prints it instead, saves nothing and needs no email or Discord settings. Each job is sent once, so running it again sends the next ones.
 - `uv run talent-radar jobs list [--status STATUS] [--min-score N] [--limit N]` — list your open matches (live `scored` and `shortlisted` jobs, without `skip`), best first. `--status` shows every job in one status instead.
 - `uv run talent-radar shortlist <job_id>... [--note "..."]` — mark jobs you want to apply to and print their links. Run it again with `--note` to change the note.
+- `uv run talent-radar mark-applied <job_id> [--channel "..."] [--contact "..."] [--note "..."] [--date YYYY-MM-DD]` — record an application you submitted yourself; nothing is sent. Sets a follow-up date 5 business days later. Works on jobs you haven't shortlisted. Run it again to correct the details. See them with `jobs list --status applied`.
 
 The experience bank schema lives in `talent_radar.profile`. Tests load `profile/experience_bank.example.yaml`, never the real file.
 

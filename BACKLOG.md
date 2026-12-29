@@ -11,8 +11,8 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | Step | Stories | Points | Result | Status |
 |---|---|---|---|---|
 | 0. Foundation | E0, E1, E2, E3, E5, S6.1, S6.2 | 52 | Jobs are collected, scored and sent as a digest | Done |
-| 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | S6.3 done, **S9.3 next** |
-| 2. Automate | S6.4 → S6.5 | 3 | Fresh jobs and a digest every morning | |
+| 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
+| 2. Automate | S6.4 → S6.5 | 3 | Fresh jobs and a digest every morning | **Next** |
 | 3. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 | 12 | Tailored resume PDFs with every claim checked | |
 | 4. Review | S9.1 → S9.2 → S9.4 | 7 | Compare, edit and approve drafts; safety tests | |
 | 5. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
@@ -733,7 +733,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 
 ### S9.3: Mark applied & application record · 1 pt · Agent · depends on S6.3
 **What this is:** After you submit an application yourself, you record it so follow-ups can be tracked.
-**Scope:** `talent-radar mark-applied <job_id> [--channel ... --contact ... --note ...]` → `applications` row, status `applied`, `next_follow_up_at` = 5 business days later. Works from `approved` (a tailored resume) and from `shortlisted` (I used my own resume).
+**Scope:** `talent-radar mark-applied <job_id> [--channel ... --contact ... --note ... --date ...]` → `applications` row, status `applied`, `next_follow_up_at` = 5 business days later. Works from `approved` (a tailored resume) and from `shortlisted` (I used my own resume).
 **Acceptance criteria**
 - [ ] Follow-up date skips weekends (tested)
 **Out of scope:** Reminders (E12).
