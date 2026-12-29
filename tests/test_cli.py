@@ -14,6 +14,7 @@ COMMANDS = [
     "digest",
     "run",
     "shortlist",
+    "jobs",
     "tailor",
     "review",
     "mark-applied",
@@ -44,7 +45,7 @@ def test_help_lists_all_commands() -> None:
 STUB_COMMANDS = [
     command
     for command in COMMANDS
-    if command not in {"ingest", "detect-ats", "profile", "score", "digest"}
+    if command not in {"ingest", "detect-ats", "profile", "score", "digest", "shortlist", "jobs"}
 ]
 
 

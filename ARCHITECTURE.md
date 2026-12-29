@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1 and S6.2. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5 and S6.1–S6.3. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-28 (after S6.2). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-28 (after S6.3). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -18,11 +18,11 @@ Last checked against the code on 2026-12-28 (after S6.2). If a story changes som
 | E3 LLM foundation | Built. Used by `score` | `llm/`, `tests/fakes.py` |
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
-| E6 Digest, shortlisting & scheduling | S6.1 and S6.2 built (the digest) | `pipeline/digest.py`, `render/templates/`, `notify/` |
+| E6 Digest, shortlisting & scheduling | S6.1–S6.3 built (digest and shortlisting) | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score` and `digest`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `shortlist` and `jobs list`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
 
 ## Overview
 
@@ -68,6 +68,7 @@ Solid lines are built. Dotted lines are planned.
 | Score weights, cutoffs and apply / maybe / skip rules | `pipeline/fit.py` |
 | What a scoring run does | `pipeline/assess.py` |
 | Which jobs the digest shows | `pipeline/digest.py` |
+| Shortlisting and `jobs list` | `pipeline/tracking.py` |
 | How the digest is sent | `notify/email.py`, `notify/webhook.py`, `notify/deliver.py` |
 | How the digest looks | `render/templates/digest.html.j2`, `digest.md.j2` |
 
@@ -325,7 +326,7 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 
 ## E6: Digest
 
-`talent-radar digest` builds the digest, sends it to me, and records it. `--preview` prints the Markdown version and stops there. Shortlisting (S6.3) and the daily run (S6.4) aren't built.
+`talent-radar digest` builds the digest, sends it to me, and records it. `--preview` prints the Markdown version and stops there. The daily run (S6.4) isn't built.
 
 - **`build_digest()` only reads.** Call `record_digest()` after the digest is delivered. It adds a `runs` row of kind `digest` with the shown job IDs in `counts.job_ids`, so previews and failed sends don't use up jobs.
 - **Jobs:** active, status `scored`, latest assessment not `skip`, and not in an earlier digest. `apply` comes before `maybe`, then by score. Jobs beyond `DIGEST_TOP_N` are counted and stay eligible for the next digest.
@@ -342,6 +343,13 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - **Email:** always encrypted, with the server's certificate checked. Headers hold no text from postings.
 - **Webhook:** Discord only. Long digests are split between jobs. If a later message fails, the digest isn't recorded (unless email worked), so the first jobs repeat next time.
 - **The webhook URL is a secret,** and `httpx` logs every URL at INFO. `DiscordNotifier` silences those logs while it sends, which is why it doesn't use `HttpClient`.
+
+### Shortlisting
+
+- `shortlist` takes several IDs. Problems are reported at the end, the other jobs are still saved, and the command exits with 1.
+- **The note is stored in `status_reason`,** which the next status change overwrites. For a job shortlisted from `filtered_out`, it replaces the filter reason.
+- **Nothing undoes a shortlist.** From `shortlisted` a job can only move forward or be closed.
+- `jobs list` hides postings that have left the board. `--status` includes them, marked `(off board)`.
 
 ## Gotchas
 

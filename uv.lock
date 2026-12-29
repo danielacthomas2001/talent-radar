@@ -563,6 +563,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
+    { name = "rich" },
     { name = "sqlalchemy" },
     { name = "typer" },
 ]
@@ -584,6 +585,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pyyaml", specifier = ">=6.0.4" },
+    { name = "rich", specifier = ">=13" },
     { name = "sqlalchemy", specifier = ">=2.1.10" },
     { name = "typer", specifier = ">=0.29.3" },
 ]

@@ -4,11 +4,11 @@
 through `transition_status()`.
 """
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
-from talent_radar.db.models import Job, JobStatus
+from talent_radar.db.models import Assessment, Job, JobStatus
 
 # Explicit rows from PROJECT_PLAN.md §4 (before the "→ closed" rule).
 _EXPLICIT_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
@@ -96,6 +96,11 @@ def get_jobs_by_status(session: Session, status: JobStatus) -> list[Job]:
         select(Job).where(Job.status == status).order_by(Job.first_seen_at.asc(), Job.id.asc())
     )
     return list(session.scalars(statement).all())
+
+
+def latest_assessment_ids() -> Select[tuple[int]]:
+    """Selects each job's newest assessment. `--rescore` keeps the older ones."""
+    return select(func.max(Assessment.id)).group_by(Assessment.job_id)
 
 
 def upsert_job(session: Session, job: Job) -> Job:

@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pyyaml>=6.0.4",
+    "rich>=13",
     "sqlalchemy>=2.1.10",
     "typer>=0.29.3",
 ]

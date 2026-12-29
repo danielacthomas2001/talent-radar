@@ -11,7 +11,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | Step | Stories | Points | Result | Status |
 |---|---|---|---|---|
 | 0. Foundation | E0, E1, E2, E3, E5, S6.1, S6.2 | 52 | Jobs are collected, scored and sent as a digest | Done |
-| 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | **Next** |
+| 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | S6.3 done, **S9.3 next** |
 | 2. Automate | S6.4 → S6.5 | 3 | Fresh jobs and a digest every morning | |
 | 3. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 | 12 | Tailored resume PDFs with every claim checked | |
 | 4. Review | S9.1 → S9.2 → S9.4 | 7 | Compare, edit and approve drafts; safety tests | |
@@ -468,7 +468,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 
 ### S6.3: Shortlist command · 1 pt · Agent · depends on S1.3
 **What this is:** How you tell the system "I'm interested in this job".
-**Scope:** `talent-radar shortlist <job_id> [--note "..."]` → status `shortlisted`. `talent-radar jobs list [--status ...]` shows a table.
+**Scope:** `talent-radar shortlist <job_id>... [--note "..."]` → status `shortlisted`. `talent-radar jobs list [--status ...]` shows a table.
 **Acceptance criteria**
 - [ ] Invalid transitions show a friendly message
 - [ ] The list command supports filtering by status and minimum score

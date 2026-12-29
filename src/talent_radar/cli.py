@@ -2,14 +2,18 @@
 
 import time
 from decimal import Decimal
+from typing import Annotated
 
 import typer
 
 from talent_radar.config import ConfigError, get_settings
+from talent_radar.db.models import JobStatus
 from talent_radar.db.session import session_scope
 from talent_radar.logging import configure_logging
 from talent_radar.pipeline.ingest import IngestResult, run_ingest
 from talent_radar.sources.http import HttpClient
+
+MAX_ID = 2**31 - 1  # the largest ID the database can hold
 
 app = typer.Typer(
     help="Talent Radar: collect, score and draft job applications. Nothing is ever sent for you.",
@@ -17,6 +21,8 @@ app = typer.Typer(
 )
 profile_app = typer.Typer(help="Experience bank commands.", no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
+jobs_app = typer.Typer(help="Browse collected jobs.", no_args_is_help=True)
+app.add_typer(jobs_app, name="jobs")
 
 
 @app.callback()
@@ -226,9 +232,53 @@ def run() -> None:
 
 
 @app.command()
-def shortlist() -> None:
-    """Mark a job as one you want to apply to."""
-    _not_implemented()
+def shortlist(
+    job_ids: Annotated[
+        list[int],
+        typer.Argument(help="Job numbers from the digest or `jobs list`.", min=1, max=MAX_ID),
+    ],
+    note: str | None = typer.Option(None, "--note", help="Why you want it. Added to every job."),
+) -> None:
+    """Mark jobs as ones you want to apply to."""
+    from talent_radar.pipeline.tracking import TrackingError, shortlist_job
+
+    problems = []
+    with session_scope() as session:
+        for job_id in dict.fromkeys(job_ids):
+            try:
+                typer.echo(shortlist_job(session, job_id, note))
+            except TrackingError as error:
+                problems.append(str(error))
+    for problem in problems:
+        typer.echo(problem, err=True)
+    if problems:
+        raise typer.Exit(code=1)
+
+
+@jobs_app.command("list")
+def jobs_list(
+    status: Annotated[
+        JobStatus | None,
+        typer.Option(help="Show every job in this status, instead of your open matches."),
+    ] = None,
+    min_score: int | None = typer.Option(
+        None, "--min-score", min=0, max=100, help="Only jobs scored at least this high."
+    ),
+    limit: int = typer.Option(25, "--limit", min=1, help="Show at most N jobs."),
+) -> None:
+    """List your open matches: scored and shortlisted jobs, best first."""
+    from rich.console import Console
+
+    from talent_radar.pipeline.tracking import jobs_table, list_jobs
+
+    with session_scope() as session:
+        rows, total = list_jobs(session, status=status, min_score=min_score, limit=limit)
+        if not rows:
+            typer.echo("No jobs match.")
+            return
+        Console().print(jobs_table(rows))
+    more = ". Use --limit to see more" if total > len(rows) else ""
+    typer.echo(f"{len(rows):,} of {total:,} jobs{more}")
 
 
 @app.command()

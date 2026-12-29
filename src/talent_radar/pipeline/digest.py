@@ -25,6 +25,7 @@ from talent_radar.db.models import (
     Run,
     RunKind,
 )
+from talent_radar.db.repository import latest_assessment_ids
 from talent_radar.pipeline.assess import _all_locations
 
 _RULE_PREFIX = "rule_"
@@ -125,13 +126,11 @@ def render_markdown(digest: Digest) -> str:
 
 def _top_jobs(session: Session, shown: set[int], top_n: int) -> tuple[list[DigestJob], int]:
     """The best `top_n` jobs, and how many were eligible in total."""
-    # `--rescore` keeps old assessments, so only each job's newest one counts.
-    latest = select(func.max(Assessment.id)).group_by(Assessment.job_id)
     eligible = (
         select(Job, Assessment)
         .join(Assessment, Assessment.job_id == Job.id)
         .where(
-            Assessment.id.in_(latest),
+            Assessment.id.in_(latest_assessment_ids()),
             Assessment.decision != FitDecision.SKIP,
             Job.status == JobStatus.SCORED,
             Job.is_active.is_(True),
