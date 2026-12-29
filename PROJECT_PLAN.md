@@ -35,7 +35,7 @@ It's both a tool I use every day and a portfolio project. Code quality, tests, e
 4. **Secrets live in `.env`** (never committed). Add `.env.example` with placeholder values.
 5. **Read-only access to my accounts.** The Gmail integration (Milestone 5) uses the `gmail.readonly` scope only.
 6. **Respect rate limits.** Cache responses, back off on errors, keep polling intervals modest (at most every few hours per source).
-7. **Dependencies: use the approved list; ask for anything else.** Approved: `httpx`, `typer`, `rich`, `sqlalchemy`, `alembic`, `psycopg[binary]`, `pgvector`, `pydantic`, `pydantic-settings`, `pyyaml`, `jinja2`, `weasyprint`, `anthropic`, `openai`, `pytest`, `syrupy`, `ruff`, `pypdf` (tests only). Ask before adding anything else or changing the architecture described here.
+7. **Dependencies: use the approved list; ask for anything else.** Approved: `httpx`, `typer`, `rich`, `sqlalchemy`, `alembic`, `psycopg[binary]`, `pgvector`, `pydantic`, `pydantic-settings`, `pyyaml`, `jinja2`, `fastapi`, `uvicorn`, `weasyprint`, `anthropic`, `openai`, `pytest`, `syrupy`, `ruff`, `pypdf` (tests only). Ask before adding anything else or changing the architecture described here.
 8. **Keep personal data out of the public repo.** The real `profile/experience_bank.yaml`, `profile/base_resume.yaml`, `evals/labels.csv` and `output/` are git-ignored. Commit `*.example.yaml` versions with fictional data. Tests and CI use only the example files.
 
 ---
@@ -46,14 +46,14 @@ It's both a tool I use every day and a portfolio project. Code quality, tests, e
 |---|---|---|
 | Language | Python 3.12 | |
 | Packaging | `uv` (or pip with `pyproject.toml`) | |
-| API / app | FastAPI | Small web UI for reviewing and approving later |
+| API / app | FastAPI | Local jobs page first (S14.0), draft review and approval later. Listens on `127.0.0.1` only |
 | Database | PostgreSQL + `pgvector` | Run in Docker Compose |
 | ORM / migrations | SQLAlchemy 2.x + Alembic | |
 | Schemas | Pydantic v2 | All LLM outputs validated against Pydantic models |
 | LLM | Anthropic or OpenAI SDK behind a thin client interface | Model set **per stage** in config (cheap for extraction/scoring, stronger for tailoring, a different model for verification). Use the provider's native structured output (tool calling / JSON schema), never parse JSON out of free text. Use prompt caching for the shared profile prefix. |
 | Embeddings | Any embeddings API, stored in pgvector | |
 | Orchestration | Plain Python pipeline for v1; LangGraph optional later | Keep v1 simple |
-| Scheduling | APScheduler or cron / GitHub Actions | Daily run |
+| Scheduling | APScheduler or cron / GitHub Actions | Daily run at 8:00 with launchd on my Mac |
 | Resume rendering | HTML/Jinja template → PDF (WeasyPrint or Playwright) | |
 | Notifications | Email digest (SMTP) or Discord/Slack webhook | Configurable |
 | Tests | pytest | Mock LLM and HTTP calls in unit tests. DB tests run against real Postgres (Docker locally, a service container in CI), each test inside a rolled-back transaction |
@@ -334,7 +334,7 @@ For each generated sentence (summary sentences and bullets):
 v1: a CLI (`talent-radar review`) that shows the job, the score, how the draft differs from my base resume, the verifier report, and approve / reject / edit options. On approval: render the PDF to `output/`, print the application URL, and set status to `approved`. I mark `applied` myself.
 
 If I edit a draft by hand and a sentence fails the rule check, I can either add the missing fact to the experience bank and re-check, or force-approve it with an explicit override. Overrides are recorded in `drafts.overrides` with my reason.
-v2: the same flow in a small FastAPI + HTML (or React) page.
+v2: the same flow added to the local jobs page (S14.0).
 
 ---
 
@@ -411,7 +411,7 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 |---|---|
 | M0 | E0 |
 | M1 | E1, E2 |
-| M2 | E3, E5, E6, S9.3 |
+| M2 | E3, E5, E6, S9.3, S14.0 (jobs page) |
 | M3 | S8.1–S8.5, E9 |
 | M3.5 | S8.6–S8.7 (fabrication eval), E7 (fit eval) |
 | M2.5 | E16 (company discovery) |
@@ -420,7 +420,7 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 | Ship v1 | E10 |
 | M4 | E11 |
 | M5 | E12 remainder (reply detection, follow-up reminders) |
-| M6 | E13, E14 |
+| M6 | E13, rest of E14 |
 | M7 | E15 |
 
 **M0: Setup (half a day)**
@@ -433,7 +433,7 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 
 **M2: Filter, score, digest (weekend 1–2)**
 - Hard filters, `JobAssessment` with structured output, cost logging and the daily budget limit, daily digest (email or webhook), scheduled run.
-- Shortlisting jobs and recording applications.
+- Shortlisting jobs and recording applications, first by command, then on a local jobs page.
 - ✅ A daily digest arrives with scored, explained jobs, and I can track the ones I apply to.
 
 **M3: Tailored resume, verifier, approval (weekend 2–3)**

@@ -13,12 +13,13 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 0. Foundation | E0, E1, E2, E3, E5, S6.1, S6.2 | 52 | Jobs are collected, scored and sent as a digest | Done |
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
 | 2. Automate | S6.4 → S6.5 | 3 | Fresh jobs and a digest every morning | **Next** |
-| 3. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 | 12 | Tailored resume PDFs with every claim checked | |
-| 4. Review | S9.1 → S9.2 → S9.4 | 7 | Compare, edit and approve drafts; safety tests | |
-| 5. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
-| 6. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
-| 7. Ship v1 | E10 | 5 | Stats, docs and portfolio write-up | |
-| Later | E11, S12.3–S12.4, E13, E14, E15 | 28 | v2 and v3 | |
+| 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | |
+| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 | 12 | Tailored resume PDFs with every claim checked | |
+| 5. Review | S9.1 → S9.2 → S9.4 | 7 | Compare, edit and approve drafts; safety tests | |
+| 6. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
+| 7. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
+| 8. Ship v1 | E10 | 5 | Stats, docs and portfolio write-up | |
+| Later | E11, S12.3–S12.4, E13, S14.1–S14.4, E15 | 28 | v2 and v3 | |
 
 - Don't use tailored resumes before S8.4 and S8.5 are done. They catch invented claims.
 - Until E7, the fit cutoffs rest on 30 labeled jobs, so treat scores as a guide.
@@ -84,7 +85,7 @@ When done: run `make lint` and `make test`, then summarize what changed, any ass
 | E11 | Embedding-based duplicate detection | v2 | 6 |
 | E12 | Gmail (read-only) & follow-up tracking | v1→v2 | 10 |
 | E13 | Outreach drafts | v2 | 5 |
-| E14 | Web UI for the approval queue | v2 | 8 |
+| E14 | Web UI: jobs page, then the approval queue | v1 (S14.0), v2 | 11 |
 | E15 | MCP server | v3 (optional) | 4 |
 
 The build order is in [Current order](#current-order) at the top of this file, not the order of the epics below.
@@ -477,13 +478,14 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ### S6.4: Daily run & scheduling · 2 pts · Agent · depends on S2.5, S5.4, S6.2
 **What this is:** One command that runs everything in order, plus instructions for running it automatically every morning.
 **Scope**
-- `talent-radar run`: ingest → filters → score → digest, each stage wrapped so one failure doesn't stop the others; one `runs` summary.
+- `talent-radar run`: ingest → filters → score → digest, each stage wrapped so one failure doesn't stop the others; one `runs` summary. The digest is still sent after a failure, with a line naming the stage that failed.
 - `--max-cost` passes through to the client's budget limit (S3.4) for this run. If scoring hits the limit, the digest is still built and sent.
 - Ingest respects company `poll_tier` once E16 lands (`hot` every run; `cold` weekly unless `--include-cold`).
-- Docs for scheduling with local cron or launchd (and a note on why GitHub Actions needs a hosted database).
+- Docs and a config file for running it every day at 8:00 with launchd on my Mac, which catches up on a run missed during sleep (and a note on why GitHub Actions needs a hosted database).
 **Acceptance criteria**
 - [ ] An integration test with FakeLLM and fixture sources runs end to end
 - [ ] A test where the budget runs out during scoring still produces a digest that mentions it
+- [ ] A test where ingest fails still scores and sends a digest that names the failure
 **Out of scope:** Cloud hosting; implementing discovery itself (E16).
 
 ### S6.5: Turn it on · 1 pt · Daniel · depends on S6.4
@@ -850,19 +852,37 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Acceptance criteria**
 - [ ] Logged contacts appear in follow-up calculations
 
-## E14: Web UI for the approval queue
-### S14.1: Read-only API · 2 pts · Agent · depends on E9
-**Scope:** FastAPI endpoints: list jobs (filters), job detail with assessment, drafts with verifier reports, stats. Local only (bound to localhost).
+## E14: Web UI
+
+### S14.0: Jobs page · 3 pts · Agent · depends on S6.3, S9.3
+**What this is:** A page on my Mac where I shortlist jobs and mark them applied with buttons, instead of copying job numbers into commands. Built early, before E8; draft review joins it in S14.1–S14.3.
+**Scope**
+- `talent-radar web` starts a FastAPI app and opens it in the browser.
+- Tabs for Matches, Shortlisted and Applied, with a minimum score filter. Each job shows its score, decision, reason, caveats, locations and a link to the posting.
+- Shortlist button with an optional note. Mark applied button with a date (default today) and optional channel, contact and note.
+- Server-rendered Jinja templates with a little JavaScript. Buttons send JSON and call the functions in `pipeline/tracking.py`.
+- New dependencies: `fastapi`, `uvicorn` (approved 2026-12-29).
+**Safety**
+- Listens on `127.0.0.1` only. Rejects requests with an unknown `Host`, and changes that come from another site's `Origin`.
+- Text from postings is always escaped, and only `http(s)` URLs become links.
+**Acceptance criteria**
+- [ ] Endpoint tests for listing, shortlisting and marking applied, including a refused status change shown as a friendly message
+- [ ] Tests that a foreign `Host` or `Origin` is rejected and nothing is saved
+- [ ] No button that submits an application
+**Out of scope:** Draft review, stats, phone access, login, hosting.
+
+### S14.1: Read-only API · 2 pts · Agent · depends on S14.0, E9
+**Scope:** Extend the S14.0 app with endpoints: list jobs (filters), job detail with assessment, drafts with verifier reports, stats. Local only (bound to localhost).
 **Acceptance criteria**
 - [ ] OpenAPI docs generated; endpoint tests
 
 ### S14.2: Review actions API · 2 pts · Agent · depends on S14.1
-**Scope:** Shortlist, approve or reject a draft, edit a draft (re-verified), mark applied. Same status rules and guardrails as the CLI.
+**Scope:** Approve or reject a draft, edit a draft (re-verified). Shortlisting and marking applied come from S14.0. Same status rules and guardrails as the CLI.
 **Acceptance criteria**
 - [ ] Reuses the same functions as the CLI (no duplicated logic)
 
 ### S14.3: UI pages · 3 pts · Agent · depends on S14.2
-**Scope:** A simple React + TypeScript (or server-rendered HTML) UI: job list, job detail, side-by-side resume change view with the verifier report, approve/reject buttons, and a "Open application" link.
+**Scope:** Add to the S14.0 page: job detail, side-by-side resume change view with the verifier report, approve/reject buttons, and a "Open application" link.
 **Acceptance criteria**
 - [ ] Full review flow usable without the CLI
 - [ ] No button that submits an application
