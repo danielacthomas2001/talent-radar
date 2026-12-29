@@ -4,6 +4,28 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 
 ---
 
+## Current order
+
+**This table decides what to build next.** Epic and story numbers are only names. Reordered on 2026-12-29 to bring tracking, resume drafting and review forward: there are already more good matches than applications, so finding more jobs can wait.
+
+| Step | Stories | Points | Result | Status |
+|---|---|---|---|---|
+| 0. Foundation | E0, E1, E2, E3, E5, S6.1, S6.2 | 52 | Jobs are collected, scored and sent as a digest | Done |
+| 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | **Next** |
+| 2. Automate | S6.4 → S6.5 | 3 | Fresh jobs and a digest every morning | |
+| 3. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 | 12 | Tailored resume PDFs with every claim checked | |
+| 4. Review | S9.1 → S9.2 → S9.4 | 7 | Compare, edit and approve drafts; safety tests | |
+| 5. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
+| 6. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
+| 7. Ship v1 | E10 | 5 | Stats, docs and portfolio write-up | |
+| Later | E11, S12.3–S12.4, E13, E14, E15 | 28 | v2 and v3 | |
+
+- Don't use tailored resumes before S8.4 and S8.5 are done. They catch invented claims.
+- Until E7, the fit cutoffs rest on 30 labeled jobs, so treat scores as a guide.
+- When a story is finished, update its step's status here.
+
+---
+
 ## How to use this backlog
 
 **One story per session.** Start a fresh agent session for each story and paste:
@@ -65,8 +87,7 @@ When done: run `make lint` and `make test`, then summarize what changed, any ass
 | E14 | Web UI for the approval queue | v2 | 8 |
 | E15 | MCP server | v3 (optional) | 4 |
 
-Suggested order: E0 → E1 → E2 → E3 → E5 → E6 → E7 → **E16** → **E12 (S12.1–S12.2 alert ingest)** → **E4** → E8 → E9 → E10 → E12 (S12.3–S12.4).  
-Board APIs are per-company, so a small hand list misses most openings. Discovery grows the watchlist after filters and budget exist. Alert emails come next (other ATSs). HN stays later because its postings are messier.
+The build order is in [Current order](#current-order) at the top of this file, not the order of the epics below.
 
 ---
 
@@ -710,9 +731,9 @@ Board APIs are per-company, so a small hand list misses most openings. Discovery
 - [ ] The command never submits anything
 **Out of scope:** Web UI.
 
-### S9.3: Mark applied & application record · 1 pt · Agent · depends on S9.2
+### S9.3: Mark applied & application record · 1 pt · Agent · depends on S6.3
 **What this is:** After you submit an application yourself, you record it so follow-ups can be tracked.
-**Scope:** `talent-radar mark-applied <job_id> [--channel ... --contact ... --note ...]` → `applications` row, status `applied`, `next_follow_up_at` = 5 business days later.
+**Scope:** `talent-radar mark-applied <job_id> [--channel ... --contact ... --note ...]` → `applications` row, status `applied`, `next_follow_up_at` = 5 business days later. Works from `approved` (a tailored resume) and from `shortlisted` (I used my own resume).
 **Acceptance criteria**
 - [ ] Follow-up date skips weekends (tested)
 **Out of scope:** Reminders (E12).

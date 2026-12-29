@@ -23,7 +23,7 @@ _EXPLICIT_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
     JobStatus.ERRORED: frozenset({JobStatus.NEW}),
     JobStatus.FILTERED_OUT: frozenset({JobStatus.NEW, JobStatus.SHORTLISTED}),
     JobStatus.SCORED: frozenset({JobStatus.SHORTLISTED}),
-    JobStatus.SHORTLISTED: frozenset({JobStatus.DRAFT_READY}),
+    JobStatus.SHORTLISTED: frozenset({JobStatus.DRAFT_READY, JobStatus.APPLIED}),
     JobStatus.DRAFT_READY: frozenset({JobStatus.APPROVED, JobStatus.SHORTLISTED}),
     JobStatus.APPROVED: frozenset({JobStatus.APPLIED, JobStatus.SHORTLISTED}),
     JobStatus.APPLIED: frozenset({JobStatus.REPLIED, JobStatus.FOLLOW_UP_DUE}),

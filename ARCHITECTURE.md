@@ -232,7 +232,7 @@ fake_llm.set_response("assess", [first_answer, LLMOutputError("bad")])  # in ord
 
 ## E4: Hacker News (not built)
 
-No Hacker News code exists. This section is the plan from `BACKLOG.md` plus what the current code implies. It is scheduled after E16 and the E12 alert emails.
+No Hacker News code exists. This section is the plan from `BACKLOG.md` plus what the current code implies. It is scheduled near the end of v1, after E16 and the E12 alert emails.
 
 **Plan**
 - **S4.1:** find the latest `whoishiring` thread, download its top-level comments and store them, skipping any already stored.

@@ -112,6 +112,7 @@ Allowed transitions (this table is the source of truth; `db/repository.py` copie
 | `filtered_out` | `shortlisted` | I override the filter manually |
 | `scored` | `shortlisted` | I shortlist it |
 | `shortlisted` | `draft_ready` | Draft tailored and verified |
+| `shortlisted` | `applied` | I applied with my own resume and mark it applied |
 | `draft_ready` | `approved` | I approve the draft |
 | `draft_ready` | `shortlisted` | I reject the draft (reason stored on the draft); can re-tailor |
 | `approved` | `applied` | I mark it applied |
@@ -404,17 +405,18 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 
 ## 12. Milestones
 
-**`BACKLOG.md` is the source of truth for execution.** Coding agents work one story per session. The milestones below are review checkpoints for me, and each lists the epics it contains.
+**`BACKLOG.md` is the source of truth for execution.** Coding agents work one story per session. The milestones below are review checkpoints for me, and each lists the epics it contains, in build order. The story-by-story order is at the top of `BACKLOG.md`.
 
 | Milestone | Epics |
 |---|---|
 | M0 | E0 |
 | M1 | E1, E2 |
-| M2 | E3, E5, E6, E7 |
-| M2.5 | E16 (company discovery — after filters and budget work) |
+| M2 | E3, E5, E6, S9.3 |
+| M3 | S8.1–S8.5, E9 |
+| M3.5 | S8.6–S8.7 (fabrication eval), E7 (fit eval) |
+| M2.5 | E16 (company discovery) |
 | M2.6 | E12 alert ingest only (S12.1–S12.2); reply/follow-up stay with later E12 stories |
 | M2.7 | E4 (HN; messier postings, after discovery and alerts) |
-| M3 | E8, E9 |
 | Ship v1 | E10 |
 | M4 | E11 |
 | M5 | E12 remainder (reply detection, follow-up reminders) |
@@ -431,8 +433,17 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 
 **M2: Filter, score, digest (weekend 1–2)**
 - Hard filters, `JobAssessment` with structured output, cost logging and the daily budget limit, daily digest (email or webhook), scheduled run.
+- Shortlisting jobs and recording applications.
+- ✅ A daily digest arrives with scored, explained jobs, and I can track the ones I apply to.
+
+**M3: Tailored resume, verifier, approval (weekend 2–3)**
+- Experience bank complete, tailoring with `source_ids`, rule-based and LLM verifier, PDF rendering, CLI review flow.
+- ✅ `talent-radar tailor <job_id>` → `talent-radar review` produces a verified PDF I approve. Every generated sentence is traceable.
+
+**M3.5: Evals**
+- Fabrication eval with planted errors I've written or reviewed, plus a manual audit of 5 real tailored resumes.
 - Label 60+ jobs (including some filtered-out ones) and run the first fit eval.
-- ✅ A daily digest arrives with scored, explained jobs, and eval numbers are recorded.
+- ✅ Eval numbers for the verifier and the fit scores are recorded.
 
 **M2.5: Company discovery**
 - Candidate loaders (seed import, YC dump, optional ATS-directory file), probe with title+location, reviewable promote onto the watchlist, hot/cold polling metadata.
@@ -445,11 +456,6 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 **M2.7: Hacker News "Who's Hiring"**
 - HN adapter with LLM field extraction.
 - ✅ The latest thread's postings are ingested and flow through filters and scoring.
-
-**M3: Tailored resume, verifier, approval (weekend 2–3)**
-- Experience bank complete, tailoring with `source_ids`, rule-based and LLM verifier, PDF rendering, CLI review flow.
-- Fabrication eval with planted errors I've written or reviewed, plus a manual audit of 5 real tailored resumes.
-- ✅ `talent-radar tailor <job_id>` → `talent-radar review` produces a verified PDF I approve. Every generated sentence is traceable.
 
 **🚀 Ship v1:** README with architecture diagram, eval results and screenshots; short write-up for the portfolio site.
 
