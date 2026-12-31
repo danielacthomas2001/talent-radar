@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -10,9 +11,11 @@ from typer.testing import CliRunner
 
 from talent_radar.cli import app
 from talent_radar.config import get_settings
+from talent_radar.pipeline.assess import build_assess_prompt
 from talent_radar.profile import (
     FactTier,
     ProfileError,
+    WorkStatus,
     example_profile_path,
     load_profile,
 )
@@ -158,9 +161,69 @@ def test_profile_check_reports_errors(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert "experience_bank.example.yaml" in result.output
 
 
+def test_new_fields_are_optional_and_leave_the_scoring_prompt_alone(tmp_path: Path) -> None:
+    data = load_example_data()
+    for key in ("email", "phone", "links"):
+        del data["person"][key]
+    for item in data["experience"] + data["projects"] + data["education"]:
+        for key in ("location", "note", "status", "coursework"):
+            item.pop(key, None)
+        for fact in item["facts"]:
+            fact.pop("note", None)
+            fact.pop("status", None)
+    for project in data["projects"]:
+        del project["dates"]
+    for skill in data["skills"]:
+        del skill["group"]
+    del data["do_not_claim"], data["never_mention"]
+
+    day = date(2026, 12, 30)
+    without = build_assess_prompt(load_profile(write_bank(tmp_path, data)), today=day)
+    assert build_assess_prompt(load_profile(EXAMPLE_PATH), today=day).system == without.system
+
+
+def test_fact_status_falls_back_to_its_project() -> None:
+    bank = load_profile(EXAMPLE_PATH)
+
+    assert bank.get_fact("northwind.api").status == WorkStatus.LIVE
+    assert bank.get_fact("ledger.cli").status == WorkStatus.PROTOTYPE
+    assert bank.get_fact("harbor.etl").status is None
+
+
+def test_never_mention_is_left_out_of_the_repr() -> None:
+    bank = load_profile(EXAMPLE_PATH)
+
+    assert bank.never_mention == ["Project Bluebird"]
+    assert "Bluebird" not in repr(bank)
+
+
+@pytest.mark.parametrize(
+    ("section", "dates", "valid"),
+    [
+        ("education", "Dec 2024", True),
+        ("projects", "Feb 2023", True),
+        ("projects", "Fall 2023", True),
+        ("projects", "2023", False),
+        ("experience", "Dec 2024", False),
+    ],
+)
+def test_only_education_and_projects_take_a_single_date(
+    tmp_path: Path, section: str, dates: str, valid: bool
+) -> None:
+    data = load_example_data()
+    data[section][0]["dates"] = dates
+    path = write_bank(tmp_path, data)
+
+    if valid:
+        assert getattr(load_profile(path), section)[0].dates == dates
+    else:
+        with pytest.raises(ProfileError, match="dates"):
+            load_profile(path)
+
+
 def test_no_test_reads_the_real_profile() -> None:
     tests_dir = Path(__file__).parent
-    real_profile = "profile/" + "experience_bank.yaml"
+    real_files = ["profile/" + "experience_bank.yaml", "profile/" + "base_resume.yaml"]
     for path in tests_dir.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
-        assert real_profile not in text, path.name
+        assert not any(name in text for name in real_files), path.name

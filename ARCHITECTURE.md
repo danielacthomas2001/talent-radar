@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S9.3 and S14.0. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1, S9.3 and S14.0. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-29 (after S14.0). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-30 (after S8.1). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -19,11 +19,12 @@ Last checked against the code on 2026-12-29 (after S14.0). If a story changes so
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
+| E8 Tailored resume | Schemas and base resume built (S8.1). No PDF, tailoring or verifier yet, and no command uses it | `resume.py` |
 | E14 Web UI | Jobs page built (S14.0). Draft review is S14.1–S14.3 | `web/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `mark-applied` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `mark-applied` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
 
 ## Overview
 
@@ -64,6 +65,7 @@ Solid lines are built. Dotted lines are planned.
 | Anthropic-specific code | `llm/providers.py` |
 | Model prices | `config/llm_prices.yaml`, `llm/cost.py` |
 | Experience bank schema and loading | `profile.py`, `profile/experience_bank.example.yaml` |
+| What a resume holds, and what must come from the bank | `resume.py`, `profile/base_resume.example.yaml` |
 | Hard filters and location grouping | `pipeline/filters.py` |
 | What the model is asked about a job | `prompts/assess_v<N>.md` |
 | Score weights, cutoffs and apply / maybe / skip rules | `pipeline/fit.py` |
@@ -268,7 +270,7 @@ No Hacker News code exists. This section is the plan from `BACKLOG.md` plus what
 
 | Item | ID rule | Notes |
 |---|---|---|
-| Experience, project, education | lowercase slug (`northwind`) | Dates look like `Oct 2025 – Present` or `Jun 2023 – Aug 2023` |
+| Experience, project, education | lowercase slug (`northwind`) | Dates look like `Oct 2025 – Present` or `Jun 2023 – Aug 2023`. Education and projects also accept `Dec 2024` or `Fall 2023` |
 | Fact | `section.slug`, prefix must match the parent id | `all_facts()` returns experience, project, and education facts |
 | Skill | `skill.slug` | Optional `evidence` lists fact IDs; unknown IDs fail validation |
 
@@ -283,6 +285,11 @@ Tiers are derived, not stored on each fact:
 A skill's tier is the strongest evidence tier (`professional` > `personal` > `academic`). A skill with no evidence is valid; `profile check` prints a warning.
 
 `get_fact()`, `get_skill()` and `all_facts()` are the lookup helpers later stages should use.
+
+**Fields only resumes use** (S8.1) are optional, so a bank without them still scores jobs. None of them reach the scoring prompt.
+- Contact details, `location`, project `dates`, `coursework` and skill `group` are for the page.
+- `note`, `status` and `do_not_claim` limit what may be claimed. Nothing reads them until S8.3 and S8.4. `Fact.status` falls back to its project's; an entry's `note` isn't copied onto its facts.
+- `never_mention` holds confidential names. Don't put it in a prompt, log or error. It is left out of the bank's `repr`.
 
 ### Hard filters
 
@@ -384,6 +391,23 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - Running it again on an `applied` job updates the details given. A new `--date` also moves the follow-up date.
 - The shortlist note becomes the application's note unless `--note` is given. `status_reason` then holds a summary of the dates, for `jobs list`.
 - Follow-up dates skip weekends but not public holidays. Nothing reminds me yet (E12).
+
+## E8: Resumes (S8.1)
+
+```mermaid
+flowchart LR
+    base["base_resume.yaml"] -->|build_base_resume| resume["TailoredResume<br/>text + source_ids, skill_ids"]
+    llm["Tailoring, S8.3"] -.-> resume
+    resume -->|assemble_resume| page["AssembledResume"]
+    bank["experience_bank.yaml"] -->|"names, titles, dates, skills"| page
+    page -.-> pdf["PDF, S8.2"]
+```
+
+- **Generated content can't change a header.** `TailoredResume` has no field for a company, title, date or skill name, and rejects unknown fields. `assemble_resume()` copies them from the bank.
+- **`check_references()`** reports every unknown or repeated ID at once. A bullet may cite only facts from its own role or project; a summary sentence may cite any. It checks IDs, not whether the wording is true (S8.4 and S8.5).
+- **In the base file,** a bullet is a fact ID (used word for word) or `text` with `source_ids`.
+- **Missing details** (email, location, project dates, skill group) fail in `assemble_resume()`, and only for entries on the page. Phone, links and coursework may be absent.
+- **Order:** entries, bullets and skills keep the order given. Skill groups appear in the order `skill_ids` first mentions them. All education is shown.
 
 ## E14: Jobs page (S14.0)
 

@@ -1,0 +1,25 @@
+# Fictional base resume for tests and as a template.
+# Copy to profile/base_resume.yaml (git-ignored) and replace with your own.
+#
+# Entries, bullets and skills appear on the page in the order given here. Company names, titles,
+# dates, education and skill names always come from the experience bank.
+# A bullet is either a fact ID (used word for word) or your own `text` with its `source_ids`,
+# which must be facts from the same role or project. Summary sentences can cite any facts.
+summary:
+  - text: Backend engineer building Python services and data pipelines.
+    source_ids: [northwind.api, harbor.etl]
+  - text: Built a FastAPI reporting service used by 4 product teams.
+    source_ids: [northwind.api]
+experience:
+  - entry_id: northwind
+    bullets:
+      - text: Built a FastAPI reporting service for 4 product teams and designed the PostgreSQL tables behind a nightly jobs pipeline.
+        source_ids: [northwind.api, northwind.postgres]
+  - entry_id: harbor
+    bullets:
+      - harbor.etl
+projects:
+  - entry_id: ledger
+    bullets:
+      - ledger.cli
+skill_ids: [skill.python, skill.fastapi, skill.postgresql, skill.rust]

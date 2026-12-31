@@ -252,7 +252,11 @@ skills:
   # ... resumes select skills by ID; they are never written freely
 ```
 
-Dates use `Mon YYYY – Present` or `Mon YYYY – Mon YYYY`. Experience, project and education IDs are lowercase slugs. Fact and skill IDs use `section.slug`, and a fact ID must start with its parent slug. Fact tiers are derived: experience is `professional`, a `personal` project is `personal`, and a `class` project or education fact is `academic`. A skill's tier is the strongest tier among its evidence facts. `profile/experience_bank.example.yaml` is the fictional file tests load.
+Optional fields (S8.1), shown in the example file:
+- **For the page:** `email`, `phone` and `links` on `person`; `location` on experience and education; `dates` on projects; `coursework` on education; `group` on skills.
+- **Limits on claims:** `note` on experience, projects and facts, `status` (`live`, `prototype`, `in_development`) on facts and projects, and top-level `do_not_claim` and `never_mention`. Notes are for the LLM and the verifier and are never printed. `never_mention` holds confidential names, so only code checks it and it is never sent to an LLM.
+
+Dates use `Mon YYYY – Present` or `Mon YYYY – Mon YYYY`. Education and projects can also use a single date (`Dec 2024`, or a season such as `Fall 2023`). Experience, project and education IDs are lowercase slugs. Fact and skill IDs use `section.slug`, and a fact ID must start with its parent slug. Fact tiers are derived: experience is `professional`, a `personal` project is `personal`, and a `class` project or education fact is `academic`. A skill's tier is the strongest tier among its evidence facts. `profile/experience_bank.example.yaml` is the fictional file tests load.
 
 Copy everything from my current resume into this file first. More detailed true facts can be added later. The more there is in the bank, the better the tailoring.
 
@@ -316,10 +320,14 @@ class SourcedText(BaseModel):
     text: str
     source_ids: list[str]   # must exist in the experience bank
 
+class ResumeEntry(BaseModel):
+    entry_id: str               # an experience or project ID
+    bullets: list[SourcedText]  # may cite only facts from this entry
+
 class TailoredResume(BaseModel):
     summary: list[SourcedText]            # 1–3 sentences, each cited
-    experience: dict[str, list[SourcedText]]  # experience ID → bullets
-    projects: dict[str, list[SourcedText]]
+    experience: list[ResumeEntry]         # entry_id + bullets, in page order
+    projects: list[ResumeEntry]
     skill_ids: list[str]                  # chosen from the bank's skills
 ```
 - The LLM chooses, orders and rephrases facts, writes the summary sentences, and picks skill IDs. Companies, titles, dates, education and skill names are filled in by code from the bank, never generated. Unknown skill IDs are dropped.
@@ -393,6 +401,7 @@ talent-radar/
 │   ├── pipeline/ (dedupe.py, filters.py, assess.py, digest.py, tailor.py, verify.py, diff.py)
 │   ├── llm/ (client.py, schemas.py, cost.py, prompts.py, call_log.py)
 │   ├── profile.py              # experience bank schema + loader
+│   ├── resume.py               # resume schemas, base resume, assembly from the bank
 │   ├── render/ (templates/resume.html, pdf.py)
 │   ├── web/ (app.py, listing.py, server.py, templates/, static/)
 │   └── notify/ (email.py, webhook.py)

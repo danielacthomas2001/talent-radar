@@ -77,7 +77,7 @@ Implemented commands:
 
 **Why not GitHub Actions?** Its machines are deleted after each run and can't reach a database on your Mac, so job statuses, past digests and the daily budget would be lost. It would need a hosted Postgres, with your profile and keys stored as secrets.
 
-The experience bank schema lives in `talent_radar.profile`. Tests load `profile/experience_bank.example.yaml`, never the real file.
+The experience bank schema lives in `talent_radar.profile`, and the resume schemas in `talent_radar.resume`. Your default resume goes in `profile/base_resume.yaml`: copy `profile/base_resume.example.yaml` to start. No command uses it yet. Tests load the example files, never the real ones.
 
 The LLM client is a library used by `score` and later by `tailor`. It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
 

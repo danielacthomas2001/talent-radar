@@ -5,6 +5,9 @@ tailoring. Tests and CI load `profile/experience_bank.example.yaml` instead.
 Fact tiers are derived from where a fact lives: experience is professional,
 personal projects are personal, and class projects plus education are academic.
 A skill's tier is the strongest tier among the facts listed in `evidence`.
+
+Fields that only a resume needs (contact details, locations, project dates, skill groups) are
+optional here, so scoring works without them. `assemble_resume()` reports any that are missing.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ _DOTTED_ID = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 _YEAR = r"(?:19|20)\d{2}"
 _DATES = re.compile(rf"^{_MONTH} {_YEAR}\s*[–-]\s*(?:Present|{_MONTH} {_YEAR})$")
+_SINGLE_DATE = re.compile(rf"^(?:{_MONTH}|Spring|Summer|Fall|Winter) {_YEAR}$")
 
 _TIER_RANK = {"professional": 3, "personal": 2, "academic": 1}
 
@@ -43,12 +47,23 @@ class ProjectKind(StrEnum):
     PERSONAL = "personal"
 
 
+class WorkStatus(StrEnum):
+    """How finished the work is. Only `live` work may be called live, shipped or in production."""
+
+    LIVE = "live"
+    PROTOTYPE = "prototype"
+    IN_DEVELOPMENT = "in_development"
+
+
 class Person(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1)
     location: str = Field(min_length=1)
     work_authorization: str = Field(min_length=1)
+    email: str | None = Field(default=None, min_length=1)
+    phone: str | None = Field(default=None, min_length=1)
+    links: list[str] = Field(default_factory=list)
 
 
 class Preferences(BaseModel):
@@ -70,6 +85,9 @@ class FactEntry(BaseModel):
 
     id: str = Field(min_length=1)
     text: str = Field(min_length=1)
+    # What can't be claimed and when to use this. For the LLM and the verifier, never the page.
+    note: str | None = Field(default=None, min_length=1)
+    status: WorkStatus | None = None
 
     @field_validator("id")
     @classmethod
@@ -80,7 +98,10 @@ class FactEntry(BaseModel):
 
 
 class Fact(FactEntry):
-    """A fact plus the parent it came from and the derived tier."""
+    """A fact plus the parent it came from and the derived tier.
+
+    `status` falls back to the project's own status.
+    """
 
     parent_id: str
     source: Literal["experience", "project", "education"]
@@ -94,6 +115,8 @@ class Experience(BaseModel):
     company: str = Field(min_length=1)
     title: str = Field(min_length=1)
     dates: str = Field(min_length=1)
+    location: str | None = Field(default=None, min_length=1)
+    note: str | None = Field(default=None, min_length=1)
     facts: list[FactEntry] = Field(min_length=1)
 
     @field_validator("id")
@@ -113,12 +136,20 @@ class Project(BaseModel):
     id: str = Field(min_length=1)
     name: str = Field(min_length=1)
     kind: ProjectKind
+    dates: str | None = None
+    note: str | None = Field(default=None, min_length=1)
+    status: WorkStatus | None = None
     facts: list[FactEntry] = Field(min_length=1)
 
     @field_validator("id")
     @classmethod
     def id_is_slug(cls, value: str) -> str:
         return _require_parent_id(value, "project")
+
+    @field_validator("dates")
+    @classmethod
+    def dates_are_consistent(cls, value: str | None) -> str | None:
+        return None if value is None else _require_dates(value, allow_single=True)
 
 
 class Education(BaseModel):
@@ -128,6 +159,8 @@ class Education(BaseModel):
     school: str = Field(min_length=1)
     degree: str = Field(min_length=1)
     dates: str = Field(min_length=1)
+    location: str | None = Field(default=None, min_length=1)
+    coursework: list[str] = Field(default_factory=list)
     facts: list[FactEntry] = Field(default_factory=list)
 
     @field_validator("id")
@@ -138,7 +171,7 @@ class Education(BaseModel):
     @field_validator("dates")
     @classmethod
     def dates_are_consistent(cls, value: str) -> str:
-        return _require_dates(value)
+        return _require_dates(value, allow_single=True)
 
 
 class Skill(BaseModel):
@@ -146,6 +179,7 @@ class Skill(BaseModel):
 
     id: str = Field(min_length=1)
     name: str = Field(min_length=1)
+    group: str | None = Field(default=None, min_length=1)
     evidence: list[str] = Field(default_factory=list)
 
     @field_validator("id")
@@ -154,6 +188,15 @@ class Skill(BaseModel):
         if not _DOTTED_ID.fullmatch(value) or not value.startswith("skill."):
             raise ValueError(f"skill id {value!r} must match skill.slug")
         return value
+
+
+class BannedTerm(BaseModel):
+    """A term no resume may contain. Mark words such as "Go" case-sensitive."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    term: str = Field(min_length=1)
+    case_sensitive: bool = False
 
 
 class ExperienceBank(BaseModel):
@@ -167,6 +210,9 @@ class ExperienceBank(BaseModel):
     projects: list[Project] = Field(default_factory=list)
     education: list[Education] = Field(default_factory=list)
     skills: list[Skill] = Field(min_length=1)
+    do_not_claim: list[BannedTerm] = Field(default_factory=list)
+    # Confidential names. Only code may check these: never put them in a prompt, log or error.
+    never_mention: list[str] = Field(default_factory=list, repr=False)
 
     @model_validator(mode="after")
     def ids_are_unique_and_linked(self) -> ExperienceBank:
@@ -177,7 +223,11 @@ class ExperienceBank(BaseModel):
             facts.extend(_facts_for(item.id, item.facts, source="experience"))
         for item in self.projects:
             parent_ids.append(item.id)
-            facts.extend(_facts_for(item.id, item.facts, source="project", kind=item.kind))
+            facts.extend(
+                _facts_for(
+                    item.id, item.facts, source="project", kind=item.kind, status=item.status
+                )
+            )
         for item in self.education:
             parent_ids.append(item.id)
             facts.extend(_facts_for(item.id, item.facts, source="education"))
@@ -205,7 +255,11 @@ class ExperienceBank(BaseModel):
         for item in self.experience:
             facts.extend(_facts_for(item.id, item.facts, source="experience"))
         for item in self.projects:
-            facts.extend(_facts_for(item.id, item.facts, source="project", kind=item.kind))
+            facts.extend(
+                _facts_for(
+                    item.id, item.facts, source="project", kind=item.kind, status=item.status
+                )
+            )
         for item in self.education:
             facts.extend(_facts_for(item.id, item.facts, source="education"))
         return facts
@@ -269,7 +323,7 @@ def load_profile(path: Path | None = None, *, example_path: Path | None = None) 
     try:
         return ExperienceBank.model_validate(data)
     except ValidationError as error:
-        raise ProfileError(f"{resolved.name}: {_format_validation_error(error)}") from None
+        raise ProfileError(f"{resolved.name}: {format_validation_error(error)}") from None
 
 
 def format_profile_check(bank: ExperienceBank) -> str:
@@ -305,11 +359,12 @@ def _require_parent_id(value: str, kind: str) -> str:
     return value
 
 
-def _require_dates(value: str) -> str:
+def _require_dates(value: str, *, allow_single: bool = False) -> str:
     cleaned = value.strip()
-    if not _DATES.fullmatch(cleaned):
+    if not _DATES.fullmatch(cleaned) and not (allow_single and _SINGLE_DATE.fullmatch(cleaned)):
+        single = ", or a single 'Dec 2024'" if allow_single else ""
         raise ValueError(
-            f"dates {value!r} must look like 'Oct 2025 – Present' or 'Jun 2023 – Aug 2023'"
+            f"dates {value!r} must look like 'Oct 2025 – Present' or 'Jun 2023 – Aug 2023'{single}"
         )
     return cleaned
 
@@ -320,6 +375,7 @@ def _facts_for(
     *,
     source: Literal["experience", "project", "education"],
     kind: ProjectKind | None = None,
+    status: WorkStatus | None = None,
 ) -> list[Fact]:
     facts: list[Fact] = []
     prefix = f"{parent_id}."
@@ -330,6 +386,8 @@ def _facts_for(
             Fact(
                 id=entry.id,
                 text=entry.text,
+                note=entry.note,
+                status=entry.status or status,
                 parent_id=parent_id,
                 source=source,
                 tier=_tier_for(source, kind),
@@ -361,7 +419,7 @@ def _reject_duplicates(values: list[str], label: str) -> None:
         raise ValueError(f"duplicate {label}(s): {listed}")
 
 
-def _format_validation_error(error: ValidationError) -> str:
+def format_validation_error(error: ValidationError) -> str:
     parts: list[str] = []
     for item in error.errors():
         location = ".".join(str(part) for part in item["loc"]) or "profile"

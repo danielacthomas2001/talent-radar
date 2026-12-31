@@ -100,6 +100,10 @@ class Settings(BaseSettings):
         return self.project_root / "profile"
 
     @property
+    def base_resume_path(self) -> Path:
+        return self.profile_dir / "base_resume.yaml"
+
+    @property
     def prompts_dir(self) -> Path:
         return self.project_root / "prompts"
 

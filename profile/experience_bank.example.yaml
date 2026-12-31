@@ -1,9 +1,18 @@
 # Fictional experience bank for tests and as a template.
 # Copy to profile/experience_bank.yaml (git-ignored) and replace with real content.
+#
+# Optional fields:
+#   note    what can't be claimed, and when to use the entry. Never printed on a resume.
+#   status  live, prototype or in_development, on a fact or a whole project.
+# A resume also needs: person.email, a location for each role and school shown, dates for each
+# project shown, and a group for each skill shown.
 person:
   name: Alex Rivera
   location: New York, NY
   work_authorization: US citizen, no sponsorship needed
+  email: alex.rivera@example.com
+  phone: (555) 010-0199
+  links: [linkedin.com/in/alex-rivera-example, github.com/alex-rivera-example]
 preferences:
   locations: [New York, Remote-US]
   min_base_salary: null
@@ -17,15 +26,19 @@ experience:
     company: Northwind Labs
     title: Software Engineer, Backend
     dates: Mar 2024 – Present
+    location: New York, NY
+    note: Works on a team of five. Don't claim to have led it.
     facts:
       - id: northwind.api
         text: Built a FastAPI service that serves internal reporting data to 4 product teams.
+        status: live
       - id: northwind.postgres
         text: Designed PostgreSQL tables and queries for a nightly jobs pipeline.
   - id: harbor
     company: Harbor Analytics
     title: Software Engineer Intern
     dates: Jun 2023 – Aug 2023
+    location: Remote
     facts:
       - id: harbor.etl
         text: Wrote Python ETL jobs that loaded CSV exports into a warehouse.
@@ -33,12 +46,15 @@ projects:
   - id: ledger
     name: Personal Ledger
     kind: personal
+    dates: Jan 2025 – Mar 2025
+    status: prototype
     facts:
       - id: ledger.cli
         text: Built a command-line tool that categorizes bank transactions with Python.
   - id: compiler
     name: Tiny Compiler
     kind: class
+    dates: Fall 2023
     facts:
       - id: compiler.parser
         text: Wrote a recursive-descent parser in Rust for a compilers course.
@@ -46,20 +62,32 @@ education:
   - id: stateu
     school: State University
     degree: B.S. Computer Science
-    dates: Sep 2020 – May 2024
+    dates: Sep 2020 – May 2024   # or only the graduation month: May 2024
+    location: Albany, NY
+    coursework: [Operating Systems, Compilers, Databases]
     facts:
       - id: stateu.os
         text: Implemented a user-space thread scheduler for an operating systems course.
 skills:
   - id: skill.python
     name: Python
+    group: Backend
     evidence: [northwind.api, harbor.etl, ledger.cli]
   - id: skill.postgresql
     name: PostgreSQL
+    group: Backend
     evidence: [northwind.postgres]
   - id: skill.rust
     name: Rust
+    group: Other
     evidence: [compiler.parser]
   - id: skill.fastapi
     name: FastAPI
+    group: Backend
     evidence: [northwind.api]
+# Terms no resume may contain. Case is ignored unless you say otherwise.
+do_not_claim:
+  - {term: vector databases}
+  - {term: Go, case_sensitive: true}
+# Confidential names. Checked by code only and never sent to an LLM.
+never_mention: [Project Bluebird]
