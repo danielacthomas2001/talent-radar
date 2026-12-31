@@ -17,6 +17,7 @@ COMMANDS = [
     "jobs",
     "tailor",
     "review",
+    "render-base",
     "mark-applied",
     "web",
     "label",

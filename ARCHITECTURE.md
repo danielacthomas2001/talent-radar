@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1, S9.3 and S14.0. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.2, S9.3 and S14.0. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-30 (after S8.1). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-31 (after S8.2). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -19,12 +19,12 @@ Last checked against the code on 2026-12-30 (after S8.1). If a story changes som
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
-| E8 Tailored resume | Schemas and base resume built (S8.1). No PDF, tailoring or verifier yet, and no command uses it | `resume.py` |
-| E14 Web UI | Jobs page built (S14.0). Draft review is S14.1–S14.3 | `web/` |
+| E8 Tailored resume | Schemas, base resume and PDF built (S8.1–S8.2). No tailoring or verifier yet | `resume.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
+| E14 Web UI | Jobs page built (S14.0). Generating and downloading resumes is S14.5; editing them is S9.2 | `web/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `mark-applied` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `mark-applied`, `render-base` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
 
 ## Overview
 
@@ -78,6 +78,7 @@ Solid lines are built. Dotted lines are planned.
 | How the digest is sent | `notify/email.py`, `notify/webhook.py`, `notify/deliver.py` |
 | The daily run and what counts as a failed stage | `pipeline/daily.py` |
 | The 8:00 schedule | `scripts/daily_run.sh`, `config/launchd/`, `Makefile` |
+| How the resume PDF looks | `render/templates/resume.html.j2`, `render/fonts/` |
 | How the digest looks | `render/templates/digest.html.j2`, `digest.md.j2` |
 
 ### Shared foundations (E0)
@@ -392,7 +393,7 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - The shortlist note becomes the application's note unless `--note` is given. `status_reason` then holds a summary of the dates, for `jobs list`.
 - Follow-up dates skip weekends but not public holidays. Nothing reminds me yet (E12).
 
-## E8: Resumes (S8.1)
+## E8: Resumes (S8.1–S8.2)
 
 ```mermaid
 flowchart LR
@@ -400,7 +401,7 @@ flowchart LR
     llm["Tailoring, S8.3"] -.-> resume
     resume -->|assemble_resume| page["AssembledResume"]
     bank["experience_bank.yaml"] -->|"names, titles, dates, skills"| page
-    page -.-> pdf["PDF, S8.2"]
+    page -->|render_resume| pdf["PDF, page count, space left"]
 ```
 
 - **Generated content can't change a header.** `TailoredResume` has no field for a company, title, date or skill name, and rejects unknown fields. `assemble_resume()` copies them from the bank.
@@ -408,6 +409,10 @@ flowchart LR
 - **In the base file,** a bullet is a fact ID (used word for word) or `text` with `source_ids`.
 - **Missing details** (email, location, project dates, skill group) fail in `assemble_resume()`, and only for entries on the page. Phone, links and coursework may be absent.
 - **Order:** entries, bullets and skills keep the order given. Skill groups appear in the order `skill_ids` first mentions them. All education is shown.
+- **`render_resume()`** takes an `AssembledResume` and returns the PDF bytes, page count and space left at the bottom in points (0 when it runs over). It never shrinks or cuts anything; fitting is S8.8. `render-base` writes the base resume to `output/base_resume.pdf`.
+- **Space left** is measured from an empty element at the end of the template (`END_MARKER`). Keep it last.
+- **Liberation Serif is bundled** in `render/fonts/`, so lines break in the same places on every computer.
+- **WeasyPrint is imported inside a function,** because the import fails without Pango. On a Mac, `_homebrew_libraries()` lets it find Homebrew's copy. Don't import `weasyprint` anywhere else.
 
 ## E14: Jobs page (S14.0)
 
@@ -419,7 +424,7 @@ flowchart LR
 - **Not interested** (`close_job()`) moves a `scored` or `shortlisted` job to `closed`, which is terminal. It refuses other statuses, so an out-of-date page can't close an application.
 - **An untouched date isn't sent.** Otherwise an out-of-date page could replace the date of an application already recorded.
 - **Other sites are kept out:** the `Host` must be ours (against DNS rebinding), and any request that changes something needs our own `Origin`. A missing `Origin` is refused, so `curl` needs the header too. The Content-Security-Policy blocks inline scripts and styles, so keep them in `web/static/`.
-- FastAPI's docs pages are turned off. S14.1 needs them.
+- FastAPI's docs pages are turned off. S14.5 may need them.
 
 ## Gotchas
 

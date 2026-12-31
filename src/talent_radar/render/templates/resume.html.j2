@@ -1,0 +1,84 @@
+{# The resume page. Sizes are in points and copied from the December 2026 resume. #}
+{% macro bullets(items) %}
+<ul>
+{% for item in items %}
+  <li>{{ item }}</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+{% macro row(left, right, class) %}
+<div class="row {{ class }}"><span>{{ left }}</span> <span class="right">{{ right }}</span></div>
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ resume.name }} - Resume</title>
+<meta name="author" content="{{ resume.name }}">
+<style>
+  @font-face { font-family: "Resume Serif"; src: url("fonts/LiberationSerif-Regular.ttf"); }
+  @font-face { font-family: "Resume Serif"; src: url("fonts/LiberationSerif-Bold.ttf"); font-weight: bold; }
+  @font-face { font-family: "Resume Serif"; src: url("fonts/LiberationSerif-Italic.ttf"); font-style: italic; }
+  @page { size: Letter; margin: {{ page_margin }}pt; }
+  /* Ligatures are off so that "fi" and "fl" are copied out of the PDF as separate letters. */
+  body { margin: 0; font: 10.5pt/12.1pt "Resume Serif"; font-variant-ligatures: none; }
+  h1, h2, p, ul { margin: 0; padding: 0; }
+  h1 { font-size: 18pt; line-height: 20.7pt; margin-bottom: 1.8pt; text-align: center; }
+  .contact { font-size: 10pt; line-height: 11.5pt; text-align: center; }
+  .contact a { color: inherit; text-decoration: underline; }
+  h2 { font-size: 10.5pt; margin: 6pt 0 3pt; padding-bottom: 1pt; border-bottom: 0.75pt solid black; break-after: avoid; }
+  .row { display: flex; justify-content: space-between; break-after: avoid; }
+  .right { margin-left: 12pt; white-space: nowrap; font-weight: normal; font-style: italic; }
+  .title { font-weight: bold; }
+  .detail { font-style: italic; }
+  ul { list-style: none; }
+  li { margin: 0 0 1pt 18pt; }
+  li::before { content: "•"; display: inline-block; width: 9pt; margin-left: -9pt; }
+  .skills p { margin-bottom: 1pt; }
+</style>
+</head>
+<body>
+<h1>{{ resume.name }}</h1>
+<p class="contact">
+  {{- resume.email }}{% if resume.phone %} | {{ resume.phone }}{% endif %}
+  {%- for link in resume.links %} | <a href="{{ link | href }}">{{ link }}</a>{% endfor -%}
+</p>
+
+<h2>PROFESSIONAL SUMMARY</h2>
+<p>{{ resume.summary | join(" ") }}</p>
+
+<h2>EXPERIENCE</h2>
+{% for role in resume.experience %}
+{{ row(role.title, role.dates, "title") }}
+{{ row(role.company, role.location, "detail") }}
+{{ bullets(role.bullets) }}
+{% endfor %}
+
+{% if resume.projects %}
+<h2>PROJECTS</h2>
+{% for project in resume.projects %}
+{{ row(project.name, project.dates, "title") }}
+{{ bullets(project.bullets) }}
+{% endfor %}
+{% endif %}
+
+{% if resume.education %}
+<h2>EDUCATION</h2>
+{% for school in resume.education %}
+{{ row(school.school, school.location, "title") }}
+{{ row(school.degree, school.dates, "detail") }}
+{% if school.coursework %}
+{{ bullets(["Relevant Coursework: " ~ school.coursework | join(", ")]) }}
+{% endif %}
+{% endfor %}
+{% endif %}
+
+<h2>SKILLS</h2>
+<div class="skills">
+{% for group in resume.skills %}
+<p><b>{{ group.name }}:</b> {{ group.skills | join(", ") }}</p>
+{% endfor %}
+</div>
+<div id="{{ end_marker }}"></div>
+</body>
+</html>

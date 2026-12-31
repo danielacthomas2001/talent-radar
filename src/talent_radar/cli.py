@@ -330,6 +330,32 @@ def review() -> None:
     _not_implemented()
 
 
+@app.command("render-base")
+def render_base() -> None:
+    """Make a PDF of your base resume and check that it fits one page."""
+    from talent_radar.profile import load_profile
+    from talent_radar.render.pdf import RenderError, render_resume
+    from talent_radar.resume import assemble_resume, build_base_resume, load_base_resume
+
+    settings = get_settings()
+    try:
+        bank = load_profile()
+        rendered = render_resume(assemble_resume(bank, build_base_resume(bank, load_base_resume())))
+    except (ConfigError, RenderError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+
+    path = settings.output_dir / "base_resume.pdf"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(rendered.pdf)
+    typer.echo(f"Saved {path}")
+    if rendered.fits_one_page:
+        inches = rendered.space_left / 72
+        typer.echo(f"1 page. Space left: {inches:.1f} in (lines of text: {rendered.lines_left}).")
+    else:
+        typer.echo(f"Warning: it's {rendered.page_count} pages. Shorten it to fit one.", err=True)
+
+
 @app.command("mark-applied")
 def mark_applied(
     job_id: int = typer.Argument(help="Job number.", min=1, max=MAX_ID),

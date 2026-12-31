@@ -14,7 +14,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
-| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1 done; **S8.2 next** |
+| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1, S8.2 done; **S8.3 next** |
 | 5. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
 | 6. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
 | 7. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |

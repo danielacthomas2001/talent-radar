@@ -6,7 +6,10 @@ Work in progress. See `ARCHITECTURE.md` for how the code works today, `PROJECT_P
 
 ## Setup
 
-Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 if needed) and Docker.
+Requires [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 if needed), Docker, and Pango for making PDFs:
+
+- **macOS:** `brew install pango`. The app finds Homebrew's copy itself, so there are no paths to set.
+- **Debian/Ubuntu:** `sudo apt-get install libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0`
 
 ```sh
 make install     # create .venv and install dependencies
@@ -24,7 +27,7 @@ Tests marked `db` use a separate database, `TEST_DATABASE_URL` (default `talent_
 
 ### CI
 
-`.github/workflows/ci.yml` runs on every push and pull request: it starts a pgvector Postgres service container, installs with `uv sync --locked`, runs `ruff check` and `ruff format --check`, applies migrations, and runs `pytest -m "not live" --require-db`, so `db` tests can't be silently skipped and `live` tests never run. The test run refuses to start if `TEST_DATABASE_URL` equals `DATABASE_URL`.
+`.github/workflows/ci.yml` runs on every push and pull request: it starts a pgvector Postgres service container, installs Pango, installs the project with `uv sync --locked`, runs `ruff check` and `ruff format --check`, applies migrations, and runs `pytest -m "not live" --require-db`, so `db` tests can't be silently skipped and `live` tests never run. The test run refuses to start if `TEST_DATABASE_URL` equals `DATABASE_URL`.
 
 ### Migrations
 
@@ -62,6 +65,7 @@ Implemented commands:
 - `uv run talent-radar jobs list [--status STATUS] [--min-score N] [--limit N]` — list your open matches (live `scored` and `shortlisted` jobs, without `skip`), best first. `--status` shows every job in one status instead.
 - `uv run talent-radar shortlist <job_id>... [--note "..."]` — mark jobs you want to apply to and print their links. Run it again with `--note` to change the note.
 - `uv run talent-radar mark-applied <job_id> [--channel "..."] [--contact "..."] [--note "..."] [--date YYYY-MM-DD]` — record an application you submitted yourself; nothing is sent. Sets a follow-up date 5 business days later. Works on jobs you haven't shortlisted. Run it again to correct the details. See them with `jobs list --status applied`.
+- `uv run talent-radar render-base` — turn `profile/base_resume.yaml` into `output/base_resume.pdf`, and print the page count and the space left. Warns if it runs over one page; it never shrinks or cuts anything to fit.
 - `uv run talent-radar web [--port N] [--no-open]` — open the jobs page in your browser (`http://127.0.0.1:8765`), with tabs for Matches, Shortlisted and Applied. Its buttons do the same as `shortlist` and `mark-applied`, and "Not interested" closes a job for good. Only this computer can reach it. Ctrl+C stops it.
 
 ### Daily run
@@ -77,7 +81,7 @@ Implemented commands:
 
 **Why not GitHub Actions?** Its machines are deleted after each run and can't reach a database on your Mac, so job statuses, past digests and the daily budget would be lost. It would need a hosted Postgres, with your profile and keys stored as secrets.
 
-The experience bank schema lives in `talent_radar.profile`, and the resume schemas in `talent_radar.resume`. Your default resume goes in `profile/base_resume.yaml`: copy `profile/base_resume.example.yaml` to start. No command uses it yet. Tests load the example files, never the real ones.
+The experience bank schema lives in `talent_radar.profile`, and the resume schemas in `talent_radar.resume`. Your default resume goes in `profile/base_resume.yaml`: copy `profile/base_resume.example.yaml` to start, then run `render-base`. Tests load the example files, never the real ones.
 
 The LLM client is a library used by `score` and later by `tailor`. It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
 
