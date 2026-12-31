@@ -14,15 +14,16 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
-| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S8.9 → S8.10 | 19 | Tailored resume PDFs with every claim checked, compared with my chat resumes | S8.1 done; **S8.2 next** |
-| 5. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, approve and revise drafts; safety tests | |
+| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1 done; **S8.2 next** |
+| 5. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
 | 6. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
 | 7. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
 | 8. Ship v1 | E10 | 5 | Stats, docs and portfolio write-up | |
-| Later | E11, S12.3–S12.4, E13, S14.1–S14.4, E15 | 28 | v2 and v3 | |
+| Later | E11, S12.3–S12.4, E13, S14.4, E15 | 21 | v2 and v3 | |
 
 - Don't use tailored resumes before S8.4 and S8.5 are done. They catch invented claims. Until E9 is built, also read every draft against its sources before using it.
 - Until E7, the fit cutoffs rest on 30 labeled jobs, so treat scores as a guide.
+- Resumes are made only when I ask for one, from the jobs page (decided 2026-12-31). This replaced the terminal review and stories S14.1–S14.3, whose work is now in S14.5 and S9.2.
 - When a story is finished, update its step's status here.
 
 ---
@@ -85,7 +86,7 @@ When done: run `make lint` and `make test`, then summarize what changed, any ass
 | E11 | Embedding-based duplicate detection | v2 | 6 |
 | E12 | Gmail (read-only) & follow-up tracking | v1→v2 | 10 |
 | E13 | Outreach drafts | v2 | 5 |
-| E14 | Web UI: jobs page, then the approval queue | v1 (S14.0), v2 | 11 |
+| E14 | Web UI: jobs page, resume generation, stats | v1 (S14.0, S14.5), v2 | 7 |
 | E15 | MCP server | v3 (optional) | 4 |
 
 The build order is in [Current order](#current-order) at the top of this file, not the order of the epics below.
@@ -646,7 +647,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ### S8.2: PDF rendering · 2 pts · Agent · depends on S8.1
 **What this is:** Turns resume data into a clean one-page PDF.
 **Scope**
-- Jinja HTML template styled like your current resume, rendered to PDF with WeasyPrint.
+- Jinja HTML template styled like your current resume, rendered to PDF with WeasyPrint. Rendering is a function that takes an assembled resume, so `render-base`, tailoring and the jobs page share it.
 - Keep it ATS-friendly: single column, real selectable text, standard section headings, no text inside images.
 - Bundle Liberation Serif (with its license) and load it in the template, so line breaks are the same on my Mac and in CI.
 - A one-page check: report the page count and the space left at the bottom, and warn if the output goes over one page.
@@ -668,7 +669,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - Save `TailorNotes` and a copy of the shortlist note on the draft. The next status change overwrites the note in `status_reason`.
 - `pipeline/tailor.py` uses the `tailor` stage model → `TailoredResume` saved as a `drafts` row (`type=resume`, status `draft`); job moves to `draft_ready` only after verification (S8.5).
 - Only active, `shortlisted` jobs can be tailored.
-- `talent-radar tailor <job_id>`.
+- The work is in a function that takes a job ID and reports progress, because the jobs page calls it too (S14.5). S8.5 and S8.8 add their steps to the same function. `talent-radar tailor <job_id>` is a thin wrapper around it.
 **Acceptance criteria**
 - [ ] FakeLLM test: output assembles with headers and skill names from the bank, not from the LLM
 - [ ] Summary sentences or bullets with missing or empty `source_ids` are rejected before saving
@@ -785,46 +786,45 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ### S8.11: Revise a draft with feedback · 2 pts · Agent · depends on S8.8, S9.2
 **What this is:** Ask for changes in plain words ("make it more backend, drop the tutoring role") instead of editing by hand.
 **Scope**
-- `talent-radar revise <job_id> "<feedback>"` creates a new draft, changes only what was asked and keeps the old one.
+- A feedback box on the job's card creates a new draft, changes only what was asked and keeps the old one.
 - Changed text goes through the verifier and the one-page step.
-- Feedback can change wording and selection but can't add a fact. If it contains one, the command says to add it to the bank first.
-- Lasting preferences go in a git-ignored `profile/style_rules.yaml`, which the tailor prompt reads. The command offers to save them.
+- Feedback can change wording and selection but can't add a fact. If it contains one, the page says to add it to the bank first.
+- Lasting preferences go in a git-ignored `profile/style_rules.yaml`, which the tailor prompt reads. The page offers to save them.
 **Acceptance criteria**
 - [ ] Bullets the feedback doesn't affect are identical, unless the one-page step removed them (reported)
 - [ ] Feedback with an unsupported claim is refused with a clear message
-**Out of scope:** Web UI.
+**Out of scope:** A terminal command.
 
 ---
 
 ## E9: Approval queue
 **Goal:** You review everything before it leaves the system, and nothing can be submitted automatically.
 
-### S9.1: Draft diff view · 2 pts · Agent · depends on S8.5
+### S9.1: Draft changes view · 2 pts · Agent · depends on S14.5
 **What this is:** Shows exactly how a tailored resume differs from your base resume, so reviewing a draft takes a minute rather than a full re-read.
 **Scope**
 - `pipeline/diff.py::diff_resume(base, tailored)`: summary sentences and bullets that were added, removed, reordered or reworded. A reworded item is matched to its base version by shared `source_ids`. Skills added and removed.
-- Render with `rich` (reworded items show old and new text one above the other).
-- `talent-radar draft show <job_id>` prints the diff, the verifier report, `TailorNotes` and the job's unmet requirements.
+- Show it on the job's card: reworded items with old and new text, each sentence's source facts, the verifier report, `TailorNotes` and the job's unmet requirements.
 **Acceptance criteria**
 - [ ] Table-driven tests for added, removed, reordered and reworded items, and skill changes
 - [ ] An identical draft reports "no changes"
-**Out of scope:** Review actions.
+- [ ] All draft and posting text is escaped
+**Out of scope:** Editing or rejecting.
 
-### S9.2: Review command · 3 pts · Agent · depends on S9.1, S8.2
-**What this is:** A terminal screen that shows a draft next to the job and asks for your decision.
+### S9.2: Edit and reject drafts · 3 pts · Agent · depends on S9.1
+**What this is:** Fix a draft's wording or turn it down on the jobs page. Approving is part of S14.5. Replaces the terminal review, S14.2 and S14.3.
 **Scope**
-- `talent-radar review [job_id]`: shows job summary, score and red flags, then the diff from S9.1, then the verifier report. Only active jobs in `draft_ready` appear.
-- Actions:
-  - **approve**
-  - **reject** (with reason): draft `rejected` with `rejection_reason`, job back to `shortlisted`
-  - **edit**: open the draft YAML in `$EDITOR`, then re-run the rule check, plus the LLM check on changed lines, and set `human_edited`. If a sentence fails, offer two choices: add the fact to the experience bank and re-check, or force-approve with `--override` and a reason, recorded in `drafts.overrides`.
-  - **skip**
-- On approve: render the PDF to `output/<company>_<title>.pdf`, mark the draft `approved`, print the application URL (and optionally open it in the browser).
+- **Reject** (with a reason): draft `rejected` with `rejection_reason`, job back to `shortlisted`.
+- **Edit** summary sentences and bullets in place. Saving re-runs the rule check, plus the LLM check on changed lines, sets `human_edited`, and shows the page count and space left.
+- If an edited sentence fails, offer two choices: add the fact to the experience bank and check again, or force-approve it with a reason, recorded in `drafts.overrides`.
+- Editing an approved draft returns the job to `shortlisted` and then `draft_ready`, so it needs approving again.
+- The `review` stub in `cli.py` is removed.
 **Acceptance criteria**
-- [ ] Tests for approve, reject and edit flows (editor mocked), including an edit that fails the rule check and is overridden
+- [ ] Endpoint tests for reject and edit, including an edit that fails the rule check and is overridden
 - [ ] Edited drafts are re-verified before approval (rule check on everything, LLM check on changed lines); an override without a reason is refused
-- [ ] The command never submits anything
-**Out of scope:** Web UI.
+- [ ] Headers, dates and skill names can't be edited
+- [ ] No button that submits an application
+**Out of scope:** Revising with feedback (S8.11).
 
 ### S9.3: Mark applied & application record · 1 pt · Agent · depends on S6.3
 **What this is:** After you submit an application yourself, you record it so follow-ups can be tracked.
@@ -839,6 +839,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - A test that scans the source code for forbidden patterns (form-submission libraries, POSTs to job-board domains, LinkedIn automation) and fails if found.
 - A test that the notifier can only send to `DIGEST_TO`.
 - A test that no real profile or labels file is tracked by git (Hard rule 8).
+- A test that a resume can't be downloaded until it has passed the fact check and been approved.
 - A short "Safety" section in the README describing these guardrails.
 **Acceptance criteria**
 - [ ] Guardrail tests run in CI
@@ -934,7 +935,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ## E13: Outreach drafts
 ### S13.1: Outreach message drafts · 3 pts · Agent · depends on S8.5
 **What this is:** Drafts a short, specific LinkedIn note or email to a recruiter or engineer for a shortlisted job. You send it yourself.
-**Scope:** Variants: connection note (under 300 characters), follow-up DM, recruiter email. Same `source_ids` + verifier pipeline as resumes; character-limit check; stored as `drafts` (`type=outreach`); shown in `review`.
+**Scope:** Variants: connection note (under 300 characters), follow-up DM, recruiter email. Same `source_ids` + verifier pipeline as resumes; character-limit check; stored as `drafts` (`type=outreach`); shown on the jobs page.
 **Acceptance criteria**
 - [ ] The connection note is always under 300 characters
 - [ ] Verifier blocks unsupported claims (test cases from E8 reused)
@@ -948,7 +949,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ## E14: Web UI
 
 ### S14.0: Jobs page · 3 pts · Agent · depends on S6.3, S9.3
-**What this is:** A page on my Mac where I shortlist jobs and mark them applied with buttons, instead of copying job numbers into commands. Built early, before E8; draft review joins it in S14.1–S14.3.
+**What this is:** A page on my Mac where I shortlist jobs and mark them applied with buttons, instead of copying job numbers into commands. Built early, before E8; resumes join it in S14.5 and S9.1–S9.2.
 **Scope**
 - `talent-radar web` starts a FastAPI app and opens it in the browser.
 - Tabs for Matches, Shortlisted and Applied, with a minimum score filter. Each job shows its score, decision, reason, caveats, locations and a link to the posting.
@@ -966,23 +967,26 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - [ ] No button that submits an application
 **Out of scope:** Draft review, stats, phone access, login, hosting.
 
-### S14.1: Read-only API · 2 pts · Agent · depends on S14.0, E9
-**Scope:** Extend the S14.0 app with endpoints: list jobs (filters), job detail with assessment, drafts with verifier reports, stats. Local only (bound to localhost).
+### S14.5: Generate and download a resume · 3 pts · Agent · depends on S14.0, S8.8
+**What this is:** A button on a job that writes a tailored, fact-checked resume, and one that approves and downloads it. Nothing is generated unless I ask.
+**Scope**
+- **Generate resume** on jobs in Matches and Shortlisted. A `scored` job is shortlisted first. It calls the same function as `talent-radar tailor`.
+- It runs in the background, and the card shows the current step: drafting, checking, fitting the page. Only one draft at a time per job, so a double click doesn't pay twice.
+- When it's done, the card shows what was replaced, dropped or flagged, the page count, and a preview of the PDF marked as not yet approved.
+- **Approve and download** marks the draft and job `approved`, saves the PDF to `output/<company>_<title>.pdf` and downloads it. An approved resume can be downloaded again.
+- **Generate again** returns the job to `shortlisted`, marks the old draft `rejected` (replaced) and starts a new one.
+- Shortlisted also shows `draft_ready` and `approved` jobs, with their state.
+- **Mark applied** on a `draft_ready` job means I used my own resume, so it goes through `shortlisted`, not `approved`.
+- Clear messages when the daily budget is used up (scoring shares it), the posting has closed, or drafting failed.
 **Acceptance criteria**
-- [ ] OpenAPI docs generated; endpoint tests
+- [ ] FakeLLM endpoint tests: generate, progress, approve and download, generate again
+- [ ] A second request while a draft is running starts nothing
+- [ ] No download before approval, and no approval before the fact check passes
+- [ ] If the server stops or drafting fails, the job stays `shortlisted` and can be tried again
+- [ ] Same `Host` and `Origin` checks as S14.0; no button that submits an application
+**Out of scope:** Changes view (S9.1), editing and rejecting (S9.2), generating for several jobs at once.
 
-### S14.2: Review actions API · 2 pts · Agent · depends on S14.1
-**Scope:** Approve or reject a draft, edit a draft (re-verified). Shortlisting and marking applied come from S14.0. Same status rules and guardrails as the CLI.
-**Acceptance criteria**
-- [ ] Reuses the same functions as the CLI (no duplicated logic)
-
-### S14.3: UI pages · 3 pts · Agent · depends on S14.2
-**Scope:** Add to the S14.0 page: job detail, side-by-side resume change view with the verifier report, approve/reject buttons, and a "Open application" link.
-**Acceptance criteria**
-- [ ] Full review flow usable without the CLI
-- [ ] No button that submits an application
-
-### S14.4: Stats page · 1 pt · Agent · depends on S14.1, S10.1
+### S14.4: Stats page · 1 pt · Agent · depends on S14.0, S10.1
 **Scope:** Simple charts for cost per day, jobs per source and eval results.
 
 ---

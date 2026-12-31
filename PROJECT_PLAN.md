@@ -46,7 +46,7 @@ It's both a tool I use every day and a portfolio project. Code quality, tests, e
 |---|---|---|
 | Language | Python 3.12 | |
 | Packaging | `uv` (or pip with `pyproject.toml`) | |
-| API / app | FastAPI | Local jobs page first (S14.0), draft review and approval later. Listens on `127.0.0.1` only |
+| API / app | FastAPI | Local jobs page (S14.0), where resumes are also generated, approved and downloaded (S14.5). Listens on `127.0.0.1` only |
 | Database | PostgreSQL + `pgvector` | Run in Docker Compose |
 | ORM / migrations | SQLAlchemy 2.x + Alembic | |
 | Schemas | Pydantic v2 | All LLM outputs validated against Pydantic models |
@@ -339,10 +339,11 @@ For each generated sentence (summary sentences and bullets):
 3. A sentence that fails is either regenerated (one retry) or dropped, and every result goes into `verifier_report`.
 
 ### [8] Approval queue
-v1: a CLI (`talent-radar review`) that shows the job, the score, how the draft differs from my base resume, the verifier report, and approve / reject / edit options. On approval: render the PDF to `output/`, print the application URL, and set status to `approved`. I mark `applied` myself.
+Resumes are generated only when I ask for one. On the local jobs page, I click **Generate resume** on a job. The draft is written, verified and fitted to one page, and the card shows what the verifier replaced, dropped or flagged. **Approve and download** is one step: it sets the job to `approved`, saves the PDF to `output/` and downloads it. Nothing can be downloaded before it passes the verifier. I open the application link and mark `applied` myself.
+
+The page then adds how the draft differs from my base resume, editing and rejecting (S9.1, S9.2). `talent-radar tailor <job_id>` runs the same generation from the terminal; there is no terminal review.
 
 If I edit a draft by hand and a sentence fails the rule check, I can either add the missing fact to the experience bank and re-check, or force-approve it with an explicit override. Overrides are recorded in `drafts.overrides` with my reason.
-v2: the same flow added to the local jobs page (S14.0).
 
 ---
 
@@ -393,7 +394,7 @@ talent-radar/
 │   └── verify_v1.md
 ├── src/talent_radar/
 │   ├── config.py               # pydantic-settings; resolves PROJECT_ROOT and data paths
-│   ├── cli.py                  # typer: ingest, discover, score, digest, tailor, review, stats, eval
+│   ├── cli.py                  # typer: ingest, discover, score, digest, tailor, web, stats, eval
 │   ├── logging.py
 │   ├── db/ (models.py, session.py, repository.py, migrations/)
 │   ├── sources/ (base.py, http.py, greenhouse.py, lever.py, ashby.py, hn.py, detect_ats.py)
@@ -422,7 +423,7 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 | M0 | E0 |
 | M1 | E1, E2 |
 | M2 | E3, E5, E6, S9.3, S14.0 (jobs page) |
-| M3 | S8.1–S8.5, E9 |
+| M3 | S8.1–S8.5, S8.8–S8.11, S14.5, E9 |
 | M3.5 | S8.6–S8.7 (fabrication eval), E7 (fit eval) |
 | M2.5 | E16 (company discovery) |
 | M2.6 | E12 alert ingest only (S12.1–S12.2); reply/follow-up stay with later E12 stories |
@@ -447,8 +448,8 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 - ✅ A daily digest arrives with scored, explained jobs, and I can track the ones I apply to.
 
 **M3: Tailored resume, verifier, approval (weekend 2–3)**
-- Experience bank complete, tailoring with `source_ids`, rule-based and LLM verifier, PDF rendering, CLI review flow.
-- ✅ `talent-radar tailor <job_id>` → `talent-radar review` produces a verified PDF I approve. Every generated sentence is traceable.
+- Experience bank complete, tailoring with `source_ids`, rule-based and LLM verifier, PDF rendering, generating and approving on the jobs page.
+- ✅ **Generate resume** → **Approve and download** on the jobs page produces a verified PDF. Every generated sentence is traceable.
 
 **M3.5: Evals**
 - Fabrication eval with planted errors I've written or reviewed, plus a manual audit of 5 real tailored resumes.
@@ -471,7 +472,7 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 
 **M4: Embedding-based duplicate detection + source stats**
 **M5: Gmail (read-only) for alert-email ingestion and reply detection; follow-up reminders after 5–7 business days**
-**M6: Outreach drafts (verified the same way, never sent automatically) and a small web UI for the approval queue**
+**M6: Outreach drafts (verified the same way, never sent automatically)**
 **M7 (optional): Expose Talent Radar as an MCP server (search jobs, get assessment, get drafts) for use from Claude or Cursor**
 
 ---
