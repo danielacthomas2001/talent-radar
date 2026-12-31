@@ -11,6 +11,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 from sqlalchemy import ColumnElement, case, func, select
@@ -29,8 +30,12 @@ from talent_radar.db.models import (
 from talent_radar.db.repository import latest_assessment_ids
 from talent_radar.pipeline.assess import _all_locations
 
-# Order within `apply`, then within `maybe`: points for a job posted right now, which halve every
-# `RECENCY_HALF_LIFE_DAYS`, plus the fit score (0 to 100) times its weight.
+# Jobs posted longer ago than each of these go below all newer ones, whatever their decision.
+# They are never hidden, because some companies keep one posting up for years while they hire.
+AGE_CUTOFFS_DAYS = (90, 365)
+# Order within `apply`, then within `maybe`, for jobs in the same age group: points for a job
+# posted right now, which halve every `RECENCY_HALF_LIFE_DAYS`, plus the fit score (0 to 100)
+# times its weight.
 RECENCY_POINTS = 60
 RECENCY_HALF_LIFE_DAYS = 14
 SCORE_WEIGHT = 0.4
@@ -151,13 +156,7 @@ def _top_jobs(
         )
     )
     total = session.scalar(select(func.count()).select_from(eligible.subquery())) or 0
-    rows = session.execute(
-        eligible.order_by(
-            case((Assessment.decision == FitDecision.APPLY, 0), else_=1),
-            _rank(now).desc(),
-            Job.id,
-        ).limit(top_n)
-    ).all()
+    rows = session.execute(eligible.order_by(*match_order(now), Job.id).limit(top_n)).all()
     jobs = [
         DigestJob(
             job_id=job.id,
@@ -175,10 +174,29 @@ def _top_jobs(
     return jobs, total
 
 
-def _rank(now: datetime) -> ColumnElement[float]:
-    """Mixes how recently a job was posted (else first seen) with its fit score."""
+def match_order(now: datetime) -> list[ColumnElement[Any]]:
+    """Age group, then `apply` before `maybe` before unscored, then recency mixed with score."""
+    age_days = _age_days(now)
+    newest_first = [(age_days <= cutoff, group) for group, cutoff in enumerate(AGE_CUTOFFS_DAYS)]
+    return [
+        case(*newest_first, else_=len(AGE_CUTOFFS_DAYS)),
+        case(
+            (Assessment.decision == FitDecision.APPLY, 0),
+            (Assessment.decision == FitDecision.MAYBE, 1),
+            else_=2,
+        ),
+        _rank(age_days).desc().nulls_last(),
+    ]
+
+
+def _age_days(now: datetime) -> ColumnElement[Any]:
+    """Days since a job was posted (else first seen). A future date counts as today."""
     posted = func.coalesce(Job.posted_at, Job.first_seen_at)
-    age_days = func.greatest(func.extract("epoch", now - posted) / 86400.0, 0)
+    return func.greatest(func.extract("epoch", now - posted) / 86400.0, 0)
+
+
+def _rank(age_days: ColumnElement[Any]) -> ColumnElement[float]:
+    """Mixes how recently a job was posted with its fit score."""
     recency = func.power(0.5, age_days / RECENCY_HALF_LIFE_DAYS)
     return RECENCY_POINTS * recency + SCORE_WEIGHT * Assessment.fit_score
 

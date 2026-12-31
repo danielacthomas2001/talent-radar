@@ -316,12 +316,28 @@ def _digest_order(session: Session, jobs: dict[str, tuple[int, int, FitDecision]
 
 
 @pytest.mark.db
-def test_apply_always_comes_before_maybe(db_session: Session) -> None:
+def test_apply_comes_before_maybe_up_to_90_days(db_session: Session) -> None:
     jobs = {
         "fresh maybe": (88, 0, FitDecision.MAYBE),
-        "old apply": (70, 300, FitDecision.APPLY),
+        "older apply": (70, 90, FitDecision.APPLY),
     }
-    assert _digest_order(db_session, jobs) == ["old apply", "fresh maybe"]
+    assert _digest_order(db_session, jobs) == ["older apply", "fresh maybe"]
+
+
+@pytest.mark.db
+def test_old_jobs_go_below_all_newer_ones_but_are_kept(db_session: Session) -> None:
+    jobs = {
+        "over a year, apply": (99, 366, FitDecision.APPLY),
+        "within a year, maybe": (50, 365, FitDecision.MAYBE),
+        "within a year, apply": (70, 91, FitDecision.APPLY),
+        "within 90 days, maybe": (50, 90, FitDecision.MAYBE),
+    }
+    assert _digest_order(db_session, jobs) == [
+        "within 90 days, maybe",
+        "within a year, apply",
+        "within a year, maybe",
+        "over a year, apply",
+    ]
 
 
 @pytest.mark.db

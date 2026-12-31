@@ -1,4 +1,4 @@
-"""Shortlist jobs, record applications I made myself, and list jobs (S6.3, S9.3)."""
+"""Shortlist or close jobs, record applications I made myself, and list jobs (S6.3, S9.3, S14.0)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ DEFAULT_CHANNEL = "company site"
 
 # What `jobs list` shows unless a status is given.
 DEFAULT_STATUSES = (JobStatus.SCORED, JobStatus.SHORTLISTED)
+
+NOT_INTERESTED = "not interested"
 
 
 class TrackingError(Exception):
@@ -135,6 +137,21 @@ def record_application(
     job.status_reason = summary
     session.flush()
     return f"{label}: {outcome}\n  {summary}"
+
+
+def close_job(session: Session, job_id: int) -> str:
+    """Close a job I'm not interested in. Returns what happened. This can't be undone.
+
+    Only for jobs I haven't applied to, so an out-of-date page can't close an application.
+    """
+    job, label = _find_job(session, job_id)
+    if job.status == JobStatus.CLOSED:
+        return f"{label} is already closed"
+    if job.status not in {JobStatus.SCORED, JobStatus.SHORTLISTED}:
+        raise TrackingError(f"{label} can't be closed because its status is {job.status.value}")
+    transition_status(job, JobStatus.CLOSED, reason=NOT_INTERESTED)
+    session.flush()
+    return f"{label} closed"
 
 
 def add_business_days(day: date, count: int) -> date:

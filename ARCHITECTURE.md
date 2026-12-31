@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6 and S9.3. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S9.3 and S14.0. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-29 (after S6.6). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-29 (after S14.0). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -19,10 +19,11 @@ Last checked against the code on 2026-12-29 (after S6.6). If a story changes som
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
+| E14 Web UI | Jobs page built (S14.0). Draft review is S14.1–S14.3 | `web/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list` and `mark-applied`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `mark-applied` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest templates. The real `profile/experience_bank.yaml` is git-ignored; only the fictional example is committed.
 
 ## Overview
 
@@ -68,7 +69,10 @@ Solid lines are built. Dotted lines are planned.
 | Score weights, cutoffs and apply / maybe / skip rules | `pipeline/fit.py` |
 | What a scoring run does | `pipeline/assess.py` |
 | Which jobs the digest shows | `pipeline/digest.py` |
-| Shortlisting, applications and `jobs list` | `pipeline/tracking.py` |
+| Shortlisting, closing, applications and `jobs list` | `pipeline/tracking.py` |
+| Which jobs each tab of the jobs page shows | `web/listing.py` |
+| The jobs page's endpoints and safety checks | `web/app.py`, `web/server.py` |
+| How the jobs page looks and behaves | `web/templates/jobs.html.j2`, `web/static/` |
 | How the digest is sent | `notify/email.py`, `notify/webhook.py`, `notify/deliver.py` |
 | The daily run and what counts as a failed stage | `pipeline/daily.py` |
 | The 8:00 schedule | `scripts/daily_run.sh`, `config/launchd/`, `Makefile` |
@@ -332,7 +336,7 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 `talent-radar digest` builds the digest, sends it to me, and records it. `--preview` prints the Markdown version and stops there.
 
 - **`build_digest()` only reads.** Call `record_digest()` after the digest is delivered. It adds a `runs` row of kind `digest` with the shown job IDs in `counts.job_ids`, so previews and failed sends don't use up jobs.
-- **Jobs:** active, status `scored`, latest assessment not `skip`, and not in an earlier digest. `apply` always comes before `maybe`. Within each, the order mixes recency and score: `60 × 0.5^(days since posted / 14) + 0.4 × score` (constants in `digest.py`). A job with no posting date uses `first_seen_at`. Jobs beyond `DIGEST_TOP_N` are counted and stay eligible for the next digest.
+- **Jobs:** active, status `scored`, latest assessment not `skip`, and not in an earlier digest. Jobs posted over 90 days ago go below all newer ones, and those over a year old go last (`AGE_CUTOFFS_DAYS`). None are hidden, because some companies keep one posting up for years. In each age group `apply` comes before `maybe`, and within each the order mixes recency and score: `60 × 0.5^(days since posted / 14) + 0.4 × score` (constants in `digest.py`). A job with no posting date uses `first_seen_at`. Jobs beyond `DIGEST_TOP_N` are counted and stay eligible for the next digest.
 - **Shown once:** a job never comes back, even if `--rescore` raises its score.
 - **Reason:** the first sentence of the assessment's `reasoning`. `decision_reasons` appear as a note.
 - **Filter counts** are summed from `score` runs started since the last digest. `--refilter` runs count the same jobs again.
@@ -380,6 +384,18 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - Running it again on an `applied` job updates the details given. A new `--date` also moves the follow-up date.
 - The shortlist note becomes the application's note unless `--note` is given. `status_reason` then holds a summary of the dates, for `jobs list`.
 - Follow-up dates skip weekends but not public holidays. Nothing reminds me yet (E12).
+
+## E14: Jobs page (S14.0)
+
+`talent-radar web` serves one page on `127.0.0.1` until Ctrl+C. `create_app(port, scope)` builds the app; tests pass their own session scope.
+
+- **The buttons call `pipeline/tracking.py`,** like the CLI. A `TrackingError` becomes a 409 whose `message` is shown on that job's card, and the session rolls back.
+- **Matches** has live `scored` jobs without `skip`, in the digest's order (both use `match_order()` from `digest.py`, as does Shortlisted). Jobs already sent in a digest are included.
+- **Shortlisted and Applied** include postings that left the board. They show only those exact statuses, so later stories must decide where `draft_ready`, `approved`, `replied` and `follow_up_due` jobs appear.
+- **Not interested** (`close_job()`) moves a `scored` or `shortlisted` job to `closed`, which is terminal. It refuses other statuses, so an out-of-date page can't close an application.
+- **An untouched date isn't sent.** Otherwise an out-of-date page could replace the date of an application already recorded.
+- **Other sites are kept out:** the `Host` must be ours (against DNS rebinding), and any request that changes something needs our own `Origin`. A missing `Origin` is refused, so `curl` needs the header too. The Content-Security-Policy blocks inline scripts and styles, so keep them in `web/static/`.
+- FastAPI's docs pages are turned off. S14.1 needs them.
 
 ## Gotchas
 

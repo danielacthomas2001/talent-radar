@@ -18,6 +18,7 @@ COMMANDS = [
     "tailor",
     "review",
     "mark-applied",
+    "web",
     "label",
     "eval",
     "stats",

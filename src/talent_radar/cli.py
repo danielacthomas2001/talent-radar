@@ -363,6 +363,30 @@ def mark_applied(
 
 
 @app.command()
+def web(
+    port: int = typer.Option(8765, "--port", min=1024, max=65535, help="Port to listen on."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open it in the browser."),
+) -> None:
+    """Open the jobs page: shortlist jobs and mark them applied. Only this computer can see it."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from talent_radar.web.server import PortInUse, serve
+
+    try:
+        with session_scope() as session:
+            session.execute(text("SELECT 1"))
+    except OperationalError as error:
+        typer.echo("Can't reach the database. Start it with `make db-up`.", err=True)
+        raise typer.Exit(code=1) from error
+    try:
+        serve(port, open_browser=open_browser)
+    except PortInUse as error:
+        typer.echo(f"Port {port} is already in use. Is the page already open? Or try --port.")
+        raise typer.Exit(code=1) from error
+
+
+@app.command()
 def label() -> None:
     """Label jobs apply / maybe / skip for evals."""
     _not_implemented()

@@ -13,15 +13,15 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 0. Foundation | E0, E1, E2, E3, E5, S6.1, S6.2 | 52 | Jobs are collected, scored and sent as a digest | Done |
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
-| 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | |
-| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 | 12 | Tailored resume PDFs with every claim checked | |
-| 5. Review | S9.1 → S9.2 → S9.4 | 7 | Compare, edit and approve drafts; safety tests | |
+| 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
+| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S8.9 → S8.10 | 19 | Tailored resume PDFs with every claim checked, compared with my chat resumes | |
+| 5. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, approve and revise drafts; safety tests | |
 | 6. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
 | 7. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
 | 8. Ship v1 | E10 | 5 | Stats, docs and portfolio write-up | |
 | Later | E11, S12.3–S12.4, E13, S14.1–S14.4, E15 | 28 | v2 and v3 | |
 
-- Don't use tailored resumes before S8.4 and S8.5 are done. They catch invented claims.
+- Don't use tailored resumes before S8.4 and S8.5 are done. They catch invented claims. Until E9 is built, also read every draft against its sources before using it.
 - Until E7, the fit cutoffs rest on 30 labeled jobs, so treat scores as a guide.
 - When a story is finished, update its step's status here.
 
@@ -79,7 +79,7 @@ When done: run `make lint` and `make test`, then summarize what changed, any ass
 | E6 | Digest, shortlisting & scheduling | v1 | 9 |
 | E7 | Fit evaluation | v1 | 5 |
 | E16 | Company discovery (grow the watchlist) | v1 | 12 |
-| E8 | Tailored resume & fabrication verifier | v1 | 16 |
+| E8 | Tailored resume & fabrication verifier | v1 | 25 |
 | E9 | Approval queue | v1 | 8 |
 | E10 | Ship v1: stats, docs, portfolio | v1 | 5 |
 | E11 | Embedding-based duplicate detection | v2 | 6 |
@@ -495,10 +495,11 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ### S6.6: Put recent jobs first in the digest · 1 pt · Agent · depends on S6.1
 **What this is:** Stops old matches from crowding new ones out of the digest. Do this before S6.5.
 **Scope**
-- `apply` always comes before `maybe`. Within each, order by a mix of recency and fit score, with recency weighing more: `60 × 0.5^(days since posted / 14) + 0.4 × score`.
+- Jobs posted over 90 days ago go below all newer ones, and those over a year old go last. None are hidden (changed 2026-12-30; before, `apply` always came first).
+- In each age group, `apply` comes before `maybe`. Within each, order by a mix of recency and fit score, with recency weighing more: `60 × 0.5^(days since posted / 14) + 0.4 × score`.
 - Use `first_seen_at` when a job has no posting date. Keep the numbers as constants in `pipeline/digest.py`.
 **Acceptance criteria**
-- [ ] An old `apply` still comes before a new `maybe`
+- [ ] An `apply` up to 90 days old comes before a new `maybe`; an older one comes after it
 - [ ] Within a decision, a new job beats an old one with a higher score, and a much better score beats a few days
 **Out of scope:** Changing fit scores, decisions or the order of `jobs list`.
 
@@ -619,24 +620,36 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ## E8: Tailored resume & fabrication verifier
 **Goal:** One-click tailored resumes where every line is provably true. This is the centerpiece of the project.
 
-### S8.1: Resume schema & base resume · 2 pts · Agent · depends on S5.1
-**What this is:** Defines what a resume looks like as data, and your default version of it.
+### S8.1: Resume schema & base resume · 3 pts · Agent · depends on S5.1
+**What this is:** Defines what a resume looks like as data, adds the details the experience bank is missing, and builds your default resume.
 **Scope**
-- Schemas from PROJECT_PLAN.md §8 [6]: `SourcedText` (`text`, `source_ids`) and `TailoredResume` (`summary: list[SourcedText]`, experience and project bullets as `SourcedText`, `skill_ids`).
-- Section headers (company, title, dates, location), education and skill names come **only** from the experience bank, through code.
-- `profile/base_resume.example.yaml` (committed, fictional) and `profile/base_resume.yaml` (git-ignored, yours): default summary sentences with sources, fact selection and order, and skill IDs.
+- **Resume schemas:** `SourcedText` (`text`, `source_ids`) and `TailoredResume` (`summary: list[SourcedText]`, `experience` and `projects` as ordered lists of `{entry_id, bullets: list[SourcedText]}`, `skill_ids`). Lists, not the `dict` fields in PROJECT_PLAN.md §8 [6], because the LLM client rejects `dict` fields; update the plan to match. Unknown fields are rejected.
+- **New optional bank fields for the page:** `person` email, phone and links; `location` on experience and education; `dates` on projects; `coursework` on education; `group` on skills (e.g. Backend, AI/LLM, Other).
+- **New optional bank fields for limits on claims** (used from S8.3 on):
+  - `note` on experience, projects and facts: what can't be claimed, and when to use the entry
+  - `status` on facts and projects: `live`, `prototype` or `in_development`
+  - top-level `do_not_claim`: terms, each optionally case-sensitive ("Go", "Spark")
+  - top-level `never_mention`: confidential names
+- A bank without the new fields still loads, and scoring prompts don't change.
+- `profile/base_resume.example.yaml` (committed, fictional) and `profile/base_resume.yaml` (git-ignored, yours): summary sentences with sources, entries and bullets in order, and skill IDs. A bullet is either a fact ID (copied word for word) or your own `text` with `source_ids`.
 - `build_base_resume()` produces a `TailoredResume` from the base config with no LLM.
+- `assemble_resume(bank, resume)` adds the contact details, section headers, education and skill names, which come **only** from the bank. S8.2 and S8.3 both use it.
+- Update both example files, and your real ones from your current resume, for you to review.
 **Acceptance criteria**
 - [ ] The base resume builds; every summary sentence and bullet has valid `source_ids`; every skill ID exists
+- [ ] A bullet that cites a fact from another role or project is rejected; summary sentences may cite any entry
 - [ ] Tests confirm headers and skill names can't be overridden by generated content
-**Out of scope:** Tailoring and rendering.
+- [ ] A location, project date or skill group missing from something shown on the resume gives an error naming the entry
+- [ ] A test confirms the new fields don't change the scoring prompt
+**Out of scope:** Tailoring, rendering, checking the wording of base bullets (S8.4), more than one base resume (v2).
 
 ### S8.2: PDF rendering · 2 pts · Agent · depends on S8.1
 **What this is:** Turns resume data into a clean one-page PDF.
 **Scope**
 - Jinja HTML template styled like your current resume, rendered to PDF with WeasyPrint.
 - Keep it ATS-friendly: single column, real selectable text, standard section headings, no text inside images.
-- A one-page check: warn if the output goes over one page.
+- Bundle Liberation Serif (with its license) and load it in the template, so line breaks are the same on my Mac and in CI.
+- A one-page check: report the page count and the space left at the bottom, and warn if the output goes over one page.
 - `talent-radar render-base` writes `output/base_resume.pdf`.
 - README setup note: WeasyPrint needs Pango on macOS (`brew install pango`) and the matching packages on Linux/CI.
 **Acceptance criteria**
@@ -647,7 +660,12 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ### S8.3: Tailoring stage · 3 pts · Agent · depends on S8.1, S5.4
 **What this is:** For a shortlisted job, the AI picks and rewords your most relevant facts, writes a targeted summary and picks skills. Every sentence, summary included, must cite its sources.
 **Scope**
-- `prompts/tailor_v1.md`: job description + assessment + all facts and skills with IDs. Rules: rephrase only, keep the original meaning, never add numbers, scope, ownership, timing or frequency, cite `source_ids` for every summary sentence and bullet, and choose skills only by ID.
+- `prompts/tailor_v1.md`: job description + assessment + all facts and skills with IDs. Rules: rephrase only, keep the original meaning, never add numbers, scope, ownership, timing or frequency, cite `source_ids` for every summary sentence and bullet, and choose skills only by ID. Also:
+  - **Choosing:** start from the job's 3 to 5 main requirements (already in the assessment) and pick the facts that best answer each. 4 or 5 bullets for the current role, strongest first, and fewer for older ones. Use the job's wording only where a cited fact supports it. A bullet may combine facts from the same entry.
+  - **Writing:** plain, specific sentences: what was built, how, and the result. No em dashes, no "not X, it's Y", no filler such as "passionate" or "results-driven".
+- The prompt includes each entry's `note` and `status`, and the shortlist note. **Rules about specific employers go in `note` in the git-ignored bank, never in the committed prompt.** `never_mention` is never sent to the LLM.
+- `TailorNotes`: `angle` (why this framing fits), `stretches` (wording worth a second look) and `questions` (facts that would help if true). Requirements and gaps come from the saved assessment, not from the model again.
+- Save `TailorNotes` and a copy of the shortlist note on the draft. The next status change overwrites the note in `status_reason`.
 - `pipeline/tailor.py` uses the `tailor` stage model → `TailoredResume` saved as a `drafts` row (`type=resume`, status `draft`); job moves to `draft_ready` only after verification (S8.5).
 - Only active, `shortlisted` jobs can be tailored.
 - `talent-radar tailor <job_id>`.
@@ -655,6 +673,8 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - [ ] FakeLLM test: output assembles with headers and skill names from the bank, not from the LLM
 - [ ] Summary sentences or bullets with missing or empty `source_ids` are rejected before saving
 - [ ] Unknown skill IDs are dropped with a warning
+- [ ] Tests confirm notes and status reach the prompt, and `never_mention` values don't
+- [ ] `TailorNotes` is saved with the draft and is absent from the assembled resume
 **Out of scope:** Verification logic.
 
 ### S8.4: Rule-based verifier · 2 pts · Agent · depends on S8.3
@@ -662,9 +682,13 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Scope**
 - `pipeline/verify.py::rule_check(sentence, facts)`, run on every summary sentence and bullet:
   - every `source_id` exists
-  - every number or percentage in the sentence appears in the cited facts, after normalizing: "30+" ↔ "30+", "2x" ↔ "doubled"/"twice", spelled-out numbers ↔ digits
-  - capitalized product, company or tech names appear in the cited facts or the skills list. The first word of a sentence and common words are ignored, so "Built…" isn't treated as a name
+  - every number or percentage in the sentence appears in the cited facts, after normalizing: "30+" ↔ "30+", "2x" ↔ "doubled"/"twice", spelled-out numbers ↔ digits, "over 50%" ↔ "more than half"
+  - capitalized product, company or tech names appear in the cited facts, or belong to a skill whose `evidence` includes a cited fact. Being elsewhere in the skills list isn't enough. The first word of a sentence and common words are ignored, so "Built…" isn't treated as a name
   - flagged risky words when the source doesn't support them ("led", "managed", "most recently", "directly with", "architected", "owned"), as warnings
+  - a bullet cites only facts from its own role or project; summary sentences may cite any
+  - `do_not_claim` and `never_mention` terms fail, matched as whole words, ignoring case unless the term is marked case-sensitive. Reasons never repeat a `never_mention` value, because they are sent back to the LLM in S8.5
+  - "production", "shipped", "live" or "launched" fails when a cited fact, or its project, is `prototype` or `in_development`
+  - warnings: "clients", "customers" or "enterprises" when the source has one client; em dashes and banned phrases
 - Return a structured report per sentence: pass / fail / warn, with reasons.
 **Acceptance criteria**
 - [ ] Table-driven tests including:
@@ -673,19 +697,27 @@ The build order is in [Current order](#current-order) at the top of this file, n
   - "doubled throughput" when the source says "2x" → pass
   - "Built a FastAPI service" when FastAPI is in the source → pass (no false positive on "Built")
   - "Most recently built…" for a non-latest role → warn
+  - a real skill from another project ("Built the reporting API with Rust") → fail
+  - a bullet citing another role's fact → fail
+  - "by more than half" when the source says "over 50%" → pass
+  - lowercase "vector databases" in `do_not_claim` → fail; "go" in a normal sentence when "Go" is case-sensitive → pass
+  - "Shipped to production" when the source is a prototype → fail
+  - "for enterprise clients" when the source has one client → warn
   - a faithful rephrase → pass
 **Out of scope:** LLM checks.
 
 ### S8.5: LLM verifier & repair policy · 3 pts · Agent · depends on S8.4
-**What this is:** A second AI pass that reads each sentence next to its sources and flags anything overstated. Failing sentences are retried once, then dropped.
+**What this is:** A second AI pass that reads each sentence next to its sources and flags anything overstated. Failing sentences are retried once, then replaced with your base wording or dropped.
 **Scope**
-- `prompts/verify_v1.md`: for each summary sentence and bullet with its cited facts, return `supported: bool` and `issues` (added scope, ownership, seniority, timing, frequency, interaction type).
+- `prompts/verify_v1.md`: for each summary sentence and bullet with its cited facts, return `supported: bool` and `issues` (added scope, ownership, seniority, timing, frequency, interaction type). It also sees the facts' `note` and `status`, and checks that joining several facts doesn't create a new claim ("X, which caused Y" when the facts only say X and Y).
 - Uses the `verify` stage model (`LLM_MODEL_VERIFY`, optionally on `LLM_VERIFY_PROVIDER`). Log a warning if it's the same model as `tailor`.
-- Flow: rule check → LLM check → failing sentences regenerated once (with the issues fed back) → still failing → dropped.
+- Flow: rule check → LLM check → failing sentences regenerated once (with the issues fed back) → still failing → the base resume's wording for the same facts, if it isn't already used and passes both checks → otherwise dropped.
+- A role left with no bullets is left out. If no summary sentence survives, the draft fails with a clear message and the job stays `shortlisted`.
 - Store the full `verifier_report` on the draft; move the job to `draft_ready`.
 **Acceptance criteria**
-- [ ] FakeLLM tests for pass, repair-then-pass and repair-then-drop, including a failing summary sentence
-- [ ] The report clearly lists dropped sentences and why
+- [ ] FakeLLM tests for pass, repair-then-pass, repair-then-base-wording and repair-then-drop, including a failing summary sentence
+- [ ] Every resume that reaches `draft_ready` has a summary and at least one bullet per role shown
+- [ ] The report clearly lists replaced and dropped sentences and why
 - [ ] A test confirms the verifier call uses the `verify` stage model, not the `tailor` one
 **Out of scope:** Approval UI.
 
@@ -706,10 +738,61 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Scope**
 - Write at least 30 cases yourself, based on your real facts. Include the real-world cases: "most recently" for a non-latest role; "work directly with stakeholders" when the source says "join client check-ins"; "led" when the source says "built". Include faithful rephrases too, so false positives are measured.
 - You can ask an agent to propose extra cases, but review each one and set `reviewed: true` yourself.
-- Tailor 5 real shortlisted jobs, read every sentence against its sources, and record anything the verifier missed in `evals/results/audit_<date>.md`.
+- Tailor 5 real shortlisted jobs, read every sentence against its sources, and record anything the verifier missed in `evals/private/audit_<date>.md` (git-ignored).
 **Acceptance criteria**
 - [ ] 30+ reviewed cases, at least 4 per error type, at least 10 faithful
 - [ ] `talent-radar eval fabrication` results saved; audit file written
+
+### S8.8: Fit to one page · 2 pts · Agent · depends on S8.2, S8.5
+**What this is:** Makes a tailored resume fill one page without running over, using rules rather than more AI calls.
+**Scope**
+- After verification, render the draft and measure the page count and the space left at the bottom.
+- Over one page: remove the lowest-ranked bullet (last bullet of the oldest role with more than one) and measure again, until it fits.
+- Noticeably short: add unused base-resume bullets for the roles shown while they fit. Added bullets go through the full verifier.
+- The job moves to `draft_ready` after this step instead of at the end of S8.5.
+- Record what was added or removed on the draft.
+**Acceptance criteria**
+- [ ] Tests for too long, too short and already fitting
+- [ ] Every role shown keeps at least one bullet; if the page still doesn't fit, the draft reports it
+- [ ] No unverified text is added
+**Out of scope:** AI rewording for length, single words alone on a last line, changing fonts or margins to force a fit.
+
+### S8.9: Add a pasted job · 2 pts · Agent · depends on S5.4, S8.3
+**What this is:** Tailor a resume for a job I found anywhere, by pasting its description.
+**Scope**
+- `talent-radar add-job --file jd.txt --company ... --title ... [--url ... --location ... --note ...]`: saves the description with `source=manual`, scores it and marks it `shortlisted`, whatever the score. Nothing is fetched, from LinkedIn or anywhere else.
+- Adding the same description again finds the existing job instead of creating another.
+- Hard filters are skipped, because I chose the job myself.
+- Add `evals/private/` to `.gitignore`, for S8.7 and S8.10.
+**Acceptance criteria**
+- [ ] FakeLLM test: a pasted job is scored, shortlisted and can be tailored
+- [ ] Adding it twice leaves one job
+- [ ] Status changes go through `transition_status()`; if scoring fails, the job is kept and the message says how to retry
+**Out of scope:** Fetching a URL, a form on the jobs page.
+
+### S8.10: Compare with chat resumes · 2 pts · Daniel · depends on S8.8, S8.9
+**What this is:** Checks whether the resumes are *good*. S8.6 and S8.7 only measure whether they are true.
+**Scope**
+- Pick 5 jobs that already have a chat resume, across forward deployed, applied AI and backend. Run each through `add-job` and `tailor`.
+- Compare each pair on relevance, facts chosen, wording, layout and which one I'd send. I'll recognize my own resumes, so ask someone else to judge unlabeled copies too.
+- Mark any claim in a chat resume that the bank doesn't support, so it doesn't win on something untrue.
+- Try Sonnet and Opus for the `tailor` stage and keep the better one for the price.
+- Turn each loss into a prompt change, a missing fact or a new rule.
+**Acceptance criteria**
+- [ ] 5 pairs scored and saved in `evals/private/`
+- [ ] Talent Radar's version is equal or better in at least 4 of 5
+
+### S8.11: Revise a draft with feedback · 2 pts · Agent · depends on S8.8, S9.2
+**What this is:** Ask for changes in plain words ("make it more backend, drop the tutoring role") instead of editing by hand.
+**Scope**
+- `talent-radar revise <job_id> "<feedback>"` creates a new draft, changes only what was asked and keeps the old one.
+- Changed text goes through the verifier and the one-page step.
+- Feedback can change wording and selection but can't add a fact. If it contains one, the command says to add it to the bank first.
+- Lasting preferences go in a git-ignored `profile/style_rules.yaml`, which the tailor prompt reads. The command offers to save them.
+**Acceptance criteria**
+- [ ] Bullets the feedback doesn't affect are identical, unless the one-page step removed them (reported)
+- [ ] Feedback with an unsupported claim is refused with a clear message
+**Out of scope:** Web UI.
 
 ---
 
@@ -721,7 +804,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Scope**
 - `pipeline/diff.py::diff_resume(base, tailored)`: summary sentences and bullets that were added, removed, reordered or reworded. A reworded item is matched to its base version by shared `source_ids`. Skills added and removed.
 - Render with `rich` (reworded items show old and new text one above the other).
-- `talent-radar draft show <job_id>` prints the diff and the verifier report.
+- `talent-radar draft show <job_id>` prints the diff, the verifier report, `TailorNotes` and the job's unmet requirements.
 **Acceptance criteria**
 - [ ] Table-driven tests for added, removed, reordered and reworded items, and skill changes
 - [ ] An identical draft reports "no changes"
@@ -734,12 +817,12 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - Actions:
   - **approve**
   - **reject** (with reason): draft `rejected` with `rejection_reason`, job back to `shortlisted`
-  - **edit**: open the draft YAML in `$EDITOR`, then re-run the rule check and set `human_edited`. If a sentence fails, offer two choices: add the fact to the experience bank and re-check, or force-approve with `--override` and a reason, recorded in `drafts.overrides`.
+  - **edit**: open the draft YAML in `$EDITOR`, then re-run the rule check, plus the LLM check on changed lines, and set `human_edited`. If a sentence fails, offer two choices: add the fact to the experience bank and re-check, or force-approve with `--override` and a reason, recorded in `drafts.overrides`.
   - **skip**
 - On approve: render the PDF to `output/<company>_<title>.pdf`, mark the draft `approved`, print the application URL (and optionally open it in the browser).
 **Acceptance criteria**
 - [ ] Tests for approve, reject and edit flows (editor mocked), including an edit that fails the rule check and is overridden
-- [ ] Edited drafts are re-verified with the rule check before approval; an override without a reason is refused
+- [ ] Edited drafts are re-verified before approval (rule check on everything, LLM check on changed lines); an override without a reason is refused
 - [ ] The command never submits anything
 **Out of scope:** Web UI.
 
@@ -870,6 +953,8 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - `talent-radar web` starts a FastAPI app and opens it in the browser.
 - Tabs for Matches, Shortlisted and Applied, with a minimum score filter. Each job shows its score, decision, reason, caveats, locations and a link to the posting.
 - Shortlist button with an optional note. Mark applied button with a date (default today) and optional channel, contact and note.
+- Not interested button that asks first, then moves the job to `closed` for good (added 2026-12-29).
+- Matches are in the digest's order (S6.6): newer age groups first, then `apply` before `maybe`, then a mix of recency and score.
 - Server-rendered Jinja templates with a little JavaScript. Buttons send JSON and call the functions in `pipeline/tracking.py`.
 - New dependencies: `fastapi`, `uvicorn` (approved 2026-12-29).
 **Safety**

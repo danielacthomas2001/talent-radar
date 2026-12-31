@@ -62,6 +62,7 @@ Implemented commands:
 - `uv run talent-radar jobs list [--status STATUS] [--min-score N] [--limit N]` — list your open matches (live `scored` and `shortlisted` jobs, without `skip`), best first. `--status` shows every job in one status instead.
 - `uv run talent-radar shortlist <job_id>... [--note "..."]` — mark jobs you want to apply to and print their links. Run it again with `--note` to change the note.
 - `uv run talent-radar mark-applied <job_id> [--channel "..."] [--contact "..."] [--note "..."] [--date YYYY-MM-DD]` — record an application you submitted yourself; nothing is sent. Sets a follow-up date 5 business days later. Works on jobs you haven't shortlisted. Run it again to correct the details. See them with `jobs list --status applied`.
+- `uv run talent-radar web [--port N] [--no-open]` — open the jobs page in your browser (`http://127.0.0.1:8765`), with tabs for Matches, Shortlisted and Applied. Its buttons do the same as `shortlist` and `mark-applied`, and "Not interested" closes a job for good. Only this computer can reach it. Ctrl+C stops it.
 
 ### Daily run
 
