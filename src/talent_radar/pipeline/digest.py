@@ -208,7 +208,8 @@ def _waiting_drafts(session: Session) -> list[DigestDraft]:
         .where(
             Draft.status == DraftStatus.DRAFT,
             Job.is_active.is_(True),
-            Job.status != JobStatus.CLOSED,
+            # An unchecked draft leaves its job `shortlisted`, so it isn't ready to look at.
+            Job.status == JobStatus.DRAFT_READY,
         )
         .order_by(Draft.created_at, Draft.id)
     ).all()

@@ -198,6 +198,12 @@ class BannedTerm(BaseModel):
     term: str = Field(min_length=1)
     case_sensitive: bool = False
 
+    def found_in(self, text: str) -> bool:
+        """Whether `text` contains the term as whole words, across line breaks too."""
+        words = r"\s+".join(re.escape(word) for word in self.term.split())
+        flags = 0 if self.case_sensitive else re.IGNORECASE
+        return re.search(rf"(?<!\w){words}(?!\w)", text, flags) is not None
+
 
 class ExperienceBank(BaseModel):
     """Validated experience bank with lookup helpers used by later pipeline stages."""
@@ -212,7 +218,8 @@ class ExperienceBank(BaseModel):
     skills: list[Skill] = Field(min_length=1)
     do_not_claim: list[BannedTerm] = Field(default_factory=list)
     # Confidential names. Only code may check these: never put them in a prompt, log or error.
-    never_mention: list[str] = Field(default_factory=list, repr=False)
+    # A plain name ignores case. Use `confidential_terms()` to read them all the same way.
+    never_mention: list[str | BannedTerm] = Field(default_factory=list, repr=False)
 
     @model_validator(mode="after")
     def ids_are_unique_and_linked(self) -> ExperienceBank:
@@ -263,6 +270,11 @@ class ExperienceBank(BaseModel):
         for item in self.education:
             facts.extend(_facts_for(item.id, item.facts, source="education"))
         return facts
+
+    def confidential_terms(self) -> list[BannedTerm]:
+        return [
+            BannedTerm(term=item) if isinstance(item, str) else item for item in self.never_mention
+        ]
 
     def get_fact(self, fact_id: str) -> Fact:
         for fact in self.all_facts():

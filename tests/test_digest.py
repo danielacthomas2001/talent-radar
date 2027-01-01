@@ -272,6 +272,7 @@ def test_only_open_drafts_on_live_jobs_are_listed(db_session: Session) -> None:
         add_job(db_session, "rejected", status=ready),
         add_job(db_session, "inactive", status=ready, is_active=False),
         add_job(db_session, "closed", status=JobStatus.CLOSED),
+        add_job(db_session, "not fact-checked", status=JobStatus.SHORTLISTED),
     ]
     for job in jobs:
         status = DraftStatus.REJECTED if job is jobs[1] else DraftStatus.DRAFT

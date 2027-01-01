@@ -16,13 +16,13 @@ companies:
     ats_type: ashby
     ats_slug: govdash
     careers_url: https://jobs.ashbyhq.com/govdash
-    notes: Agents with traceability; evals; Altic-like work
+    notes: Agents with traceability; evals; similar to my agent work
 
   - name: Metal
     ats_type: ashby
     ats_slug: metal
     careers_url: https://jobs.ashbyhq.com/metal
-    notes: Private markets match with Altic
+    notes: Private markets match with my experience
     priority: 100
 
   - name: Revin
@@ -187,7 +187,7 @@ companies:
     ats_type: greenhouse
     ats_slug: icapitalnetwork
     careers_url: https://job-boards.greenhouse.io/icapitalnetwork
-    notes: Private markets platform; Altic-adjacent
+    notes: Private markets platform; close to my experience
 
   - name: Addepar
     ats_type: greenhouse

@@ -89,5 +89,6 @@ skills:
 do_not_claim:
   - {term: vector databases}
   - {term: Go, case_sensitive: true}
-# Confidential names. Checked by code only and never sent to an LLM.
+# Confidential names. Checked by code only and never sent to an LLM. Case is ignored for a plain
+# name; {term: Bluebird, case_sensitive: true} works here too.
 never_mention: [Project Bluebird]

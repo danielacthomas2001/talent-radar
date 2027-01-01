@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.2, S9.3 and S14.0. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.3, S9.3 and S14.0. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-31 (after S8.2). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2026-12-31 (after S8.3). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -19,12 +19,12 @@ Last checked against the code on 2026-12-31 (after S8.2). If a story changes som
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
-| E8 Tailored resume | Schemas, base resume and PDF built (S8.1–S8.2). No tailoring or verifier yet | `resume.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
+| E8 Tailored resume | Schemas, base resume, PDF and tailoring built (S8.1–S8.3). No verifier yet, so drafts are not fact-checked | `resume.py`, `pipeline/tailor.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
 | E14 Web UI | Jobs page built (S14.0). Generating and downloading resumes is S14.5; editing them is S9.2 | `web/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `mark-applied`, `render-base` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `tailor`, `mark-applied`, `render-base` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md` and `tailor_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
 
 ## Overview
 
@@ -68,6 +68,7 @@ Solid lines are built. Dotted lines are planned.
 | What a resume holds, and what must come from the bank | `resume.py`, `profile/base_resume.example.yaml` |
 | Hard filters and location grouping | `pipeline/filters.py` |
 | What the model is asked about a job | `prompts/assess_v<N>.md` |
+| How resumes are written | `prompts/tailor_v<N>.md`, `pipeline/tailor.py` |
 | Score weights, cutoffs and apply / maybe / skip rules | `pipeline/fit.py` |
 | What a scoring run does | `pipeline/assess.py` |
 | Which jobs the digest shows | `pipeline/digest.py` |
@@ -227,7 +228,7 @@ Provider errors, such as network failures, are logged and re-raised unchanged.
 
 - **Stages:** `extract`, `assess`, `tailor`, `verify`. Each uses `LLM_MODEL_<STAGE>`, falling back to `LLM_MODEL_DEFAULT`. Every model needs an entry in `config/llm_prices.yaml`.
 - **Provider:** Anthropic only. `LLM_PROVIDER=openai` and the `LLM_VERIFY_PROVIDER` / `LLM_VERIFY_API_KEY` settings exist but raise `ConfigError` when used.
-- **Budget:** checked before every attempt, retries included. The worst case assumes a full-length answer (8,192 tokens, thinking included) and no cache hit. Calls in progress on other threads count at their worst case until their real cost is logged. The day resets at local midnight.
+- **Budget:** checked before every attempt, retries included. The worst case assumes a full-length answer (8,192 tokens, or 16,000 for `tailor`, thinking included) and no cache hit. Calls in progress on other threads count at their worst case until their real cost is logged. The day resets at local midnight.
 - **Caching:** put text shared by many calls, such as the profile, in `system=`. It is sent first and marked for Anthropic's cache. Anything that varies per job goes in `prompt`.
 - **Logging:** `CallLogger` is passed in: `DbCallLogger` for real use, `MemoryCallLogger` in client tests. The API key is redacted from logged errors.
 - **Prompts:** `load_prompt("assess")` returns the highest version of `prompts/assess_v<N>.md`. `.render(**values)` fills the placeholders and fails if one is missing. Store `.prompt_version` (e.g. `assess_v1`) with results. Write literal braces as `{{` and `}}`.
@@ -289,8 +290,8 @@ A skill's tier is the strongest evidence tier (`professional` > `personal` > `ac
 
 **Fields only resumes use** (S8.1) are optional, so a bank without them still scores jobs. None of them reach the scoring prompt.
 - Contact details, `location`, project `dates`, `coursework` and skill `group` are for the page.
-- `note`, `status` and `do_not_claim` limit what may be claimed. Nothing reads them until S8.3 and S8.4. `Fact.status` falls back to its project's; an entry's `note` isn't copied onto its facts.
-- `never_mention` holds confidential names. Don't put it in a prompt, log or error. It is left out of the bank's `repr`.
+- `note`, `status` and `do_not_claim` limit what may be claimed. `tailor` puts them in its prompt; nothing enforces them until S8.4. `Fact.status` falls back to its project's; an entry's `note` isn't copied onto its facts.
+- `never_mention` holds confidential names, as text or `{term, case_sensitive}`. Read it with `confidential_terms()`. Don't put it in a prompt, log or error. It is left out of the bank's `repr`.
 
 ### Hard filters
 
@@ -393,12 +394,12 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - The shortlist note becomes the application's note unless `--note` is given. `status_reason` then holds a summary of the dates, for `jobs list`.
 - Follow-up dates skip weekends but not public holidays. Nothing reminds me yet (E12).
 
-## E8: Resumes (S8.1–S8.2)
+## E8: Resumes (S8.1–S8.3)
 
 ```mermaid
 flowchart LR
     base["base_resume.yaml"] -->|build_base_resume| resume["TailoredResume<br/>text + source_ids, skill_ids"]
-    llm["Tailoring, S8.3"] -.-> resume
+    llm["tailor_job()"] --> resume
     resume -->|assemble_resume| page["AssembledResume"]
     bank["experience_bank.yaml"] -->|"names, titles, dates, skills"| page
     page -->|render_resume| pdf["PDF, page count, space left"]
@@ -413,6 +414,18 @@ flowchart LR
 - **Space left** is measured from an empty element at the end of the template (`END_MARKER`). Keep it last.
 - **Liberation Serif is bundled** in `render/fonts/`, so lines break in the same places on every computer.
 - **WeasyPrint is imported inside a function,** because the import fails without Pango. On a Mac, `_homebrew_libraries()` lets it find Homebrew's copy. Don't import `weasyprint` anywhere else.
+
+### Tailoring (S8.3)
+
+`tailor_job()` drafts a resume for one active `shortlisted` job. `talent-radar tailor` is a thin wrapper, and the jobs page will call the same function (S14.5).
+
+- **Checks before paying:** the job's status, details missing from the bank, and `never_mention` names in anything the prompt would contain except the posting. That last error names the place, never the name. Lines of an old assessment that contain one are left out of the prompt.
+- **The model must show the base resume's roles,** and code puts them in the base order. It picks the bullets, projects and skills. Other roles and education can only support summary sentences.
+- **IDs are checked inside the schema** (`_checked_answer()`), so the client's one retry covers unknown facts and facts from the wrong entry, and tells the model what was wrong. Unknown skills are dropped with a warning instead.
+- **`drafts.content` is a `DraftContent`:** the `TailoredResume`, `TailorNotes`, a copy of the shortlist note, the assessment used, the model and the prompt version.
+- **Commits:** it commits before the call, after it (so a failed call still counts towards the budget) and with the draft. The job is locked and its status checked again before saving, because the call can take a minute.
+- **Nothing here checks the wording,** so the job stays `shortlisted`. The digest lists drafts only for `draft_ready` jobs.
+- **A new draft** marks the job's earlier unapproved one `rejected`, with "replaced by a newer draft".
 
 ## E14: Jobs page (S14.0)
 

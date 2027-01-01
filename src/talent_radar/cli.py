@@ -319,9 +319,32 @@ def jobs_list(
 
 
 @app.command()
-def tailor() -> None:
-    """Draft a tailored resume for a shortlisted job."""
-    _not_implemented()
+def tailor(
+    job_id: Annotated[int, typer.Argument(help="A shortlisted job.", min=1, max=MAX_ID)],
+) -> None:
+    """Draft a tailored resume for a shortlisted job. Costs money; not fact-checked yet."""
+    from talent_radar.pipeline.tailor import format_draft, tailor_job
+    from talent_radar.pipeline.tracking import TrackingError
+    from talent_radar.profile import load_profile
+    from talent_radar.resume import load_base_resume
+
+    started = time.monotonic()
+    try:
+        settings, bank, base = get_settings(), load_profile(), load_base_resume()
+        with session_scope() as session:
+            result = tailor_job(
+                session,
+                settings,
+                bank,
+                base,
+                job_id,
+                on_progress=lambda step: typer.echo(f"{step}...", err=True),
+            )
+    except (ConfigError, TrackingError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    typer.echo(format_draft(result))
+    _print_elapsed(started)
 
 
 @app.command()

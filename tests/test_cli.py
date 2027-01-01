@@ -44,7 +44,7 @@ def test_help_lists_all_commands() -> None:
         assert command in result.output
 
 
-STUB_COMMANDS = ["tailor", "review", "label", "eval", "stats"]
+STUB_COMMANDS = ["review", "label", "eval", "stats"]
 
 
 @pytest.mark.parametrize("command", STUB_COMMANDS)

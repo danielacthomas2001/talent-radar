@@ -64,6 +64,7 @@ Implemented commands:
 - `uv run talent-radar run [--max-cost USD]` — `ingest`, `score` and `digest` in one go. If a stage fails, the others still run, the digest says what failed, and the command exits with 1. `--max-cost` works as in `score`. Running it again the same day sends the next jobs.
 - `uv run talent-radar jobs list [--status STATUS] [--min-score N] [--limit N]` — list your open matches (live `scored` and `shortlisted` jobs, without `skip`), best first. `--status` shows every job in one status instead.
 - `uv run talent-radar shortlist <job_id>... [--note "..."]` — mark jobs you want to apply to and print their links. Run it again with `--note` to change the note.
+- `uv run talent-radar tailor <job_id>` — draft a resume for a shortlisted job and print it with the facts behind each sentence (this costs money). **The wording isn't fact-checked yet**, so there is no PDF and the job stays shortlisted. Running it again replaces the draft. Set `LLM_MODEL_TAILOR` to choose the model.
 - `uv run talent-radar mark-applied <job_id> [--channel "..."] [--contact "..."] [--note "..."] [--date YYYY-MM-DD]` — record an application you submitted yourself; nothing is sent. Sets a follow-up date 5 business days later. Works on jobs you haven't shortlisted. Run it again to correct the details. See them with `jobs list --status applied`.
 - `uv run talent-radar render-base` — turn `profile/base_resume.yaml` into `output/base_resume.pdf`, and print the page count and the space left. Warns if it runs over one page; it never shrinks or cuts anything to fit.
 - `uv run talent-radar web [--port N] [--no-open]` — open the jobs page in your browser (`http://127.0.0.1:8765`), with tabs for Matches, Shortlisted and Applied. Its buttons do the same as `shortlist` and `mark-applied`, and "Not interested" closes a job for good. Only this computer can reach it. Ctrl+C stops it.
@@ -83,6 +84,6 @@ Implemented commands:
 
 The experience bank schema lives in `talent_radar.profile`, and the resume schemas in `talent_radar.resume`. Your default resume goes in `profile/base_resume.yaml`: copy `profile/base_resume.example.yaml` to start, then run `render-base`. Tests load the example files, never the real ones.
 
-The LLM client is a library used by `score` and later by `tailor`. It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
+The LLM client is a library used by `score` and `tailor`. It is not a CLI command of its own. Unit tests mock the provider and never need `LLM_API_KEY`. Prompts live in `prompts/<name>_v<N>.md` with YAML front matter; `load_prompt(name)` returns the latest version unless a version is given.
 
 Tests marked `live` (real network or LLM calls) are skipped by default. Run them with `uv run pytest --run-live`.

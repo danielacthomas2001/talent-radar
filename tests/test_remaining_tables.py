@@ -78,7 +78,7 @@ def test_insert_one_row_in_each_remaining_table(db_session: Session) -> None:
         prompt_version="assess_v1",
         fit_score=82,
         decision=FitDecision.APPLY,
-        matches=[{"requirement": "Python", "fact_ids": ["ct.altic_backend"]}],
+        matches=[{"requirement": "Python", "fact_ids": ["ct.platform_backend"]}],
         gaps=["No public portfolio link"],
         red_flags=[],
         level_estimate=LevelEstimate.MID,
@@ -90,7 +90,7 @@ def test_insert_one_row_in_each_remaining_table(db_session: Session) -> None:
     draft = Draft(
         job_id=job.id,
         type=DraftType.RESUME,
-        content={"summary": [{"text": "Built APIs.", "source_ids": ["ct.altic_backend"]}]},
+        content={"summary": [{"text": "Built APIs.", "source_ids": ["ct.platform_backend"]}]},
         status=DraftStatus.DRAFT,
         overrides={"force": "reason"},
     )
@@ -128,7 +128,7 @@ def test_insert_one_row_in_each_remaining_table(db_session: Session) -> None:
     assert loaded_assessment is not None
     assert loaded_assessment.decision == FitDecision.APPLY
     assert loaded_assessment.level_estimate == LevelEstimate.MID
-    assert loaded_assessment.matches[0]["fact_ids"] == ["ct.altic_backend"]
+    assert loaded_assessment.matches[0]["fact_ids"] == ["ct.platform_backend"]
     assert loaded_assessment.cost_usd == Decimal("0.010000")
 
     loaded_draft = db_session.get(Draft, draft.id)

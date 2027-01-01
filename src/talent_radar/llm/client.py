@@ -360,15 +360,18 @@ def build_llm_client(
     *,
     provider: LLMProvider | None = None,
     max_cost_usd: float | Decimal | None = None,
+    max_tokens: int | None = None,
 ) -> LLMClient:
     """Build a client from settings, loading the YAML price table.
 
-    `max_cost_usd` overrides `MAX_DAILY_COST_USD` for this run (`--max-cost`).
+    `max_cost_usd` overrides `MAX_DAILY_COST_USD` for this run (`--max-cost`). `max_tokens`
+    replaces the default output limit, which also raises what the budget check sets aside.
     """
     if _build_override is not None:
         return _build_override(settings, call_logger, provider=provider, max_cost_usd=max_cost_usd)
     prices = load_price_table(settings.llm_prices_path)
-    resolved_provider = provider if provider is not None else build_provider(settings)
+    limits = {} if max_tokens is None else {"max_tokens": max_tokens}
+    resolved_provider = provider if provider is not None else build_provider(settings, **limits)
     api_key = settings.llm_api_key.get_secret_value() if settings.llm_api_key is not None else None
     return LLMClient(
         settings=settings,

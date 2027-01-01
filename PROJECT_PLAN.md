@@ -227,8 +227,8 @@ experience:
     title: Software Engineer, Backend (Contract)
     dates: Oct 2025 – Present
     facts:
-      - id: ct.altic_backend
-        text: Built the AI backend service of a private-markets product since launched publicly as Altic (Python, FastAPI, LangGraph, PostgreSQL).
+      - id: ct.platform_backend
+        text: Built the AI backend service of a private-markets product now live (Python, FastAPI, LangGraph, PostgreSQL).
       - id: ct.tool_framework
         text: Built a framework converting OpenAPI/REST contracts into 30+ AI-callable tools with validated parameters and standardized error handling.
       # ... every resume bullet and any extra true detail, one fact per entry
@@ -248,7 +248,7 @@ education:
 skills:
   - id: skill.python
     name: Python
-    evidence: [ct.altic_backend]   # fact IDs that show where the skill was used
+    evidence: [ct.platform_backend]   # fact IDs that show where the skill was used
   # ... resumes select skills by ID; they are never written freely
 ```
 

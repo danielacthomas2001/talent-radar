@@ -152,7 +152,7 @@ def json_schema_for_anthropic(schema: type[BaseModel]) -> dict[str, Any]:
     return transform_schema(schema)
 
 
-def build_provider(settings: Settings) -> LLMProvider:
+def build_provider(settings: Settings, *, max_tokens: int = PIPELINE_MAX_TOKENS) -> LLMProvider:
     """Construct the provider named by `LLM_PROVIDER`. S3.1 supports Anthropic only."""
     if settings.llm_provider != "anthropic":
         raise ConfigError(
@@ -161,9 +161,7 @@ def build_provider(settings: Settings) -> LLMProvider:
         )
     if settings.llm_api_key is None:
         raise ConfigError("LLM_API_KEY is required to call the LLM. Set it in .env.")
-    return AnthropicProvider(
-        api_key=settings.llm_api_key.get_secret_value(), max_tokens=PIPELINE_MAX_TOKENS
-    )
+    return AnthropicProvider(api_key=settings.llm_api_key.get_secret_value(), max_tokens=max_tokens)
 
 
 def _usage_from(response: Any) -> TokenUsage:
