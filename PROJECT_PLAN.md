@@ -164,7 +164,9 @@ Discovery finds **companies**, not jobs. Matching openings still come from the G
 **Commands (shape):**
 1. `discover candidates` — refresh candidate files into a reviewable candidate set (not yet on the watchlist).
 2. `discover probe` — for each candidate: detect ATS (or use a known slug), light-fetch the board, apply title+location rules.
-3. `watchlist add` / `discover promote` — promote a probed match onto the watchlist. Default is a reviewable add (print a patch / require confirmation). Optional `--apply` for trusted batch promotes with a daily cap on new companies.
+3. Companies page in the local web app — review probed matches and add or dismiss each one with a button. Nothing joins the watchlist without that click.
+
+Repeat about monthly with a fresh YC file; `discover probe` rechecks candidates last checked more than 30 days ago.
 
 **Do not** auto-write thousands of companies into the daily poll loop. Promote only when a probe finds a matching open role (or when you pin manually).
 
@@ -425,7 +427,7 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 | M1 | E1, E2 |
 | M2 | E3, E5, E6, S9.3, S14.0 (jobs page) |
 | M3 | S8.1–S8.5, S8.8–S8.11, S14.5, E9 |
-| M2.5a | S16.1–S16.3, S16.6 (small New York startups; right after S14.5) |
+| M2.5a | S16.1–S16.3, S16.7, S16.6 (small New York startups; right after S14.5) |
 | M3.5 | S8.6–S8.7 (fabrication eval), E7 (fit eval) |
 | M2.5b | S16.4–S16.5 (hot/cold polling, optional directory sweep) |
 | M2.6 | E12 alert ingest only (S12.1–S12.2); reply/follow-up stay with later E12 stories |
