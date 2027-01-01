@@ -552,15 +552,21 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **What this is:** A place to park company names and websites (or known ATS slugs) before they join the watchlist.
 **Scope**
 - Table or store for `discovery_candidates`: name, website/careers_url, suggested `ats_type`/`ats_slug` (nullable), `discovered_via`, `team_size` (nullable int), `locations` (nullable), `is_hiring` (nullable bool), raw metadata (json), status (`new` | `probed` | `promoted` | `rejected` | `unsupported_ats`), last_probed_at, notes.
-- Loaders that read **local data files** only (Hard rule 2): `config/discovery_sources/*.yaml` or checked-in JSON dumps. Ship one fictional fixture plus a documented path for a YC-style dump you download yourself (do not commit large third-party dumps unless license-clear and useful).
-- The YC loader fills `team_size`, `locations` and `is_hiring` from the dump's `team_size`, `all_locations` and `isHiring`, and skips companies whose `status` isn't `Active`. Other sources leave unknown values null.
-- `talent-radar discover candidates [--source yc|manual|…]` refreshes candidates; re-runs don't duplicate the same website/slug.
+- One loader, for the YC dump. It reads a **local file** only (Hard rule 2), `config/discovery_sources/yc.json`, which I download myself. The file is git-ignored because its publisher states no license. Tests use a small fictional file.
+- Load every company whose `status` is `Active` (about 4,400), not just small New York ones; S16.2 does the filtering. Candidates are never polled or scored, so this adds nothing to the daily run.
+- Fill `team_size`, `locations` and `is_hiring` from the dump's `team_size`, `all_locations` and `isHiring`. A team size of 0 means unknown and is stored as null.
+- `talent-radar discover candidates [--source yc]` loads or refreshes candidates and prints how many were added, updated, unchanged and retired. A missing or invalid file gives a clear message and changes nothing.
+- Duplicates: match on website domain (ignoring `www.` and case), or on `ats_type` + `ats_slug` when there is no website. If another source already added the company, keep one row and fill in only empty fields. A company with neither is skipped and counted.
+- Refreshing updates the facts (name, team size, locations, hiring flag, raw metadata) and keeps `status`, `notes` and `last_probed_at`.
+- Retiring: a candidate the newer dump lists as no longer `Active` becomes `rejected` with a note, unless it is `promoted`. One that is just missing from the dump is left alone.
 **Acceptance criteria**
 - [ ] Fixture loader test creates candidates with `discovered_via` set
-- [ ] YC fixture test: team size, locations and hiring flag are stored; a missing team size stays null, not 0
-- [ ] Re-import is idempotent
-- [ ] README notes how to obtain an allowed YC/directory dump and where to put it
-**Out of scope:** HTTP scraping of VC portfolio HTML pages; probing boards.
+- [ ] YC fixture test: team size, locations and hiring flag are stored; a missing or 0 team size is stored as null
+- [ ] Re-import is idempotent, and a refresh keeps status, notes and last-probed date
+- [ ] A closed company is retired; a promoted one is not
+- [ ] `companies` and `jobs` are unchanged by the command
+- [ ] README notes how to download the YC dump and where to put it
+**Out of scope:** A hand-written candidate list (decided 2027-01-01: to follow a company I already know, use `detect-ats` and `companies.yaml`); the ATS directory loader (S16.5); HTTP scraping of VC portfolio HTML pages; probing boards.
 
 ### S16.2: Probe candidates · 3 pts · Agent · depends on S16.1, S2.7, S5.3
 **What this is:** For each candidate, figure out the ATS and check whether any live posting matches your title+location rules — cheaply.
