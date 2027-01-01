@@ -38,6 +38,7 @@ from talent_radar.pipeline.tailor import (
 )
 from talent_radar.pipeline.tracking import close_job
 from talent_radar.profile import BannedTerm, ExperienceBank, load_profile
+from talent_radar.render.pdf import RenderError
 from talent_radar.resume import BaseResume, build_base_resume, load_base_resume
 
 PROFILE_DIR = Path(__file__).resolve().parents[1] / "profile"
@@ -208,7 +209,9 @@ def test_draft_is_saved_and_headers_come_from_the_bank(
     assert draft.verifier_report["model"] == "claude-haiku-5-5"
     assert job.status == JobStatus.DRAFT_READY
     assert job.status_reason == "I like their API product"  # still shown on the job
-    assert steps == ["drafting", "checking facts"]
+    assert steps == ["drafting", "checking facts", "fitting the page"]
+    assert content.page_fit is not None and content.page_fit.fits
+    assert result.pdf.startswith(b"%PDF")
 
 
 @pytest.mark.db
@@ -298,6 +301,21 @@ def test_using_one_model_for_both_stages_logs_a_warning(
     tailor_job(db_session, settings, bank, base, add_job(db_session).id)
 
     assert "the same model writes and checks the resume" in caplog.text
+
+
+@pytest.mark.db
+def test_missing_pdf_support_fails_before_paying(
+    db_session: Session, settings, bank, base, fake_llm: FakeLLMClient, monkeypatch
+) -> None:
+    def missing() -> None:
+        raise RenderError("run `brew install pango`")
+
+    monkeypatch.setattr(tailor, "require_pdf_support", missing)
+
+    with pytest.raises(TailorError, match="brew install pango"):
+        tailor_job(db_session, settings, bank, base, add_job(db_session).id)
+
+    assert fake_llm.calls == []
 
 
 @pytest.mark.db
@@ -659,7 +677,9 @@ def test_failed_calls_still_count_towards_the_budget(
 
 
 @pytest.fixture
-def command(db_session: Session, settings, bank, base, monkeypatch) -> CliRunner:
+def command(db_session: Session, settings, bank, base, monkeypatch, tmp_path) -> CliRunner:
+    settings.project_root = tmp_path  # previews are written under it
+
     @contextmanager
     def scope() -> Iterator[Session]:
         yield db_session
@@ -672,14 +692,20 @@ def command(db_session: Session, settings, bank, base, monkeypatch) -> CliRunner
 
 
 @pytest.mark.db
-def test_command_prints_the_draft(
-    db_session: Session, command: CliRunner, answer, fake_llm: FakeLLMClient
+def test_command_prints_the_draft_and_saves_a_preview(
+    db_session: Session, command: CliRunner, answer, fake_llm: FakeLLMClient, tmp_path: Path
 ) -> None:
     fake_llm.set_response("tailor", answer)
 
-    result = command.invoke(app, ["tailor", str(add_job(db_session).id)])
+    job = add_job(db_session, title="Engineer / AI (../etc)")
+
+    result = command.invoke(app, ["tailor", str(job.id)])
 
     assert result.exit_code == 0, result.output
+    [preview] = (tmp_path / "output" / "drafts").iterdir()
+    assert preview.name == f"{job.id}-acme-labs-engineer-ai-etc-draft.pdf"
+    assert preview.read_bytes().startswith(b"%PDF")
+    assert "ONE-PAGE FIT (1 page" in result.output
     assert "Built an API." in result.output
     assert "FACT CHECK (4 kept" in result.output
 

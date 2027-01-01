@@ -47,6 +47,11 @@ class RenderedResume:
         return int(self.space_left / LINE_HEIGHT)
 
 
+def require_pdf_support() -> None:
+    """Raise `RenderError` if PDFs can't be made here. Call it before doing paid work."""
+    _load_weasyprint()
+
+
 def render_resume(resume: AssembledResume) -> RenderedResume:
     """Render `resume` to PDF. Never shrinks or cuts anything to make it fit."""
     document = _load_weasyprint().HTML(string=_render_html(resume), base_url=RENDER_DIR).render()

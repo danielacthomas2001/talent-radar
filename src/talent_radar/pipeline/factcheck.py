@@ -252,6 +252,21 @@ def fact_check(
     )
 
 
+def supported_bullets(
+    bank: ExperienceBank, ask: Ask, bullets: list[tuple[str, SourcedText]]
+) -> list[tuple[str, SourcedText]]:
+    """The bullets, given as `(entry_id, bullet)`, that pass every check without a warning."""
+    sentences = [
+        _Sentence(id=f"s{index}", where=where, number=index, item=bullet)
+        for index, (where, bullet) in enumerate(bullets, start=1)
+    ]
+    return [
+        (item.where, item.item)
+        for item in _Checker(bank, ask).check(sentences)
+        if not item.findings
+    ]
+
+
 class _Checker:
     """Runs the rules and the LLM prompts over a batch of sentences."""
 

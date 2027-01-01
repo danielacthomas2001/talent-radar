@@ -2,12 +2,13 @@
 
 The LLM returns sentences with their sources, entry IDs and skill IDs. Code checks the IDs and
 takes everything else on the page from the experience bank. Every sentence is then fact-checked
-(`factcheck.py`), and only then does the job become `draft_ready`.
+(`factcheck.py`) and the page is fitted (`onepage.py`) before the job becomes `draft_ready`.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -26,6 +27,7 @@ from talent_radar.llm.client import BudgetExceeded, LLMOutputError, build_llm_cl
 from talent_radar.llm.prompts import LoadedPrompt, PromptError, load_prompt
 from talent_radar.pipeline.assess import JOB_MARKER
 from talent_radar.pipeline.factcheck import (
+    Action,
     NoSummaryLeft,
     VerifierReport,
     describe_entry,
@@ -33,8 +35,10 @@ from talent_radar.pipeline.factcheck import (
     format_report,
 )
 from talent_radar.pipeline.fit import JobEvidence
+from talent_radar.pipeline.onepage import PageFit, fit_to_page, format_fit
 from talent_radar.pipeline.tracking import TrackingError, _find_job
 from talent_radar.profile import Education, Experience, ExperienceBank, Fact, Project
+from talent_radar.render.pdf import RenderError, require_pdf_support
 from talent_radar.resume import (
     AssembledResume,
     BaseResume,
@@ -88,6 +92,7 @@ class DraftContent(BaseModel):
     assessment_id: int | None
     model: str
     prompt_version: str
+    page_fit: PageFit | None = None  # None on drafts made before S8.8
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,7 @@ class TailorResult:
     content: DraftContent
     assembled: AssembledResume
     report: VerifierReport
+    pdf: bytes
     cost_usd: Decimal
 
 
@@ -156,6 +162,10 @@ def tailor_job(
             "Nothing was sent to the AI, because a name from never_mention appears in: "
             f"{', '.join(places)}. Reword it there, then try again"
         )
+    try:
+        require_pdf_support()
+    except RenderError as error:
+        raise TailorError(f"{label}: {error}") from error
     base_resume = build_base_resume(bank, base)
     assemble_resume(bank, base_resume)  # a detail missing from the bank fails before paying
     prompt = build_tailor_prompt(bank, base_resume)
@@ -194,6 +204,10 @@ def tailor_job(
         resume, verifier_report = fact_check(
             bank, base_resume, answer.resume, ask, model=verify_model, on_progress=report
         )
+        rejected = [s.original for s in verifier_report.sentences if s.action != Action.KEPT]
+        resume, page, page_fit = fit_to_page(
+            bank, base_resume, resume, ask, avoid=frozenset(rejected), on_progress=report
+        )
     except (BudgetExceeded, LLMOutputError, NoSummaryLeft) as error:
         raise TailorError(f"{label}: no draft was saved. {error}") from error
     except (ConfigError, SQLAlchemyError):
@@ -215,6 +229,7 @@ def tailor_job(
         assessment_id=assessment.id if assessment is not None else None,
         model=model,
         prompt_version=prompt.version,
+        page_fit=page_fit,
     )
     for old in session.scalars(
         select(Draft).where(
@@ -242,6 +257,7 @@ def tailor_job(
         content=content,
         assembled=assemble_resume(bank, resume),
         report=verifier_report,
+        pdf=page.pdf,
         cost_usd=calls.cost,
     )
 
@@ -416,13 +432,19 @@ def confidential_places(bank: ExperienceBank, base: BaseResume, note: str | None
 # --- Terminal output ---
 
 
+def preview_filename(result: TailorResult) -> str:
+    """Such as `4608-ramp-software-engineer-draft.pdf`. The label starts with the job number."""
+    name = re.sub(r"[^a-z0-9]+", "-", result.job_label.lower()).strip("-")
+    return f"{name[:80].rstrip('-')}-draft.pdf"
+
+
 def format_draft(result: TailorResult) -> str:
     """The draft with the facts behind each sentence, then the model's notes."""
     resume, page, notes = result.content.resume, result.assembled, result.content.notes
     lines = [
         result.job_label,
         f"Draft {result.draft_id} saved and fact-checked. The checks can miss things, so read it",
-        "against its sources before using it. It isn't fitted to one page yet.",
+        "against its sources before using it.",
     ]
 
     def add(item: SourcedText) -> None:
@@ -448,6 +470,8 @@ def format_draft(result: TailorResult) -> str:
     lines += [f"  {group.name}: {', '.join(group.skills)}" for group in page.skills]
 
     lines += ["", *format_report(result.report)]
+    if result.content.page_fit is not None:
+        lines += ["", *format_fit(result.content.page_fit)]
     lines += ["", "NOTES FOR YOU (not on the resume)", f"  Angle: {notes.angle}"]
     for title, items in [
         ("Worth a second look", notes.stretches),

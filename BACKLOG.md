@@ -14,7 +14,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
-| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1–S8.5 done; **S8.8 next** |
+| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1–S8.5 and S8.8 done; **S14.5 next** |
 | 5. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
 | 6. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
 | 7. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
@@ -748,8 +748,9 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **What this is:** Makes a tailored resume fill one page without running over, using rules rather than more AI calls.
 **Scope**
 - After verification, render the draft and measure the page count and the space left at the bottom.
-- Over one page: remove the lowest-ranked bullet (last bullet of the oldest role with more than one) and measure again, until it fits.
-- Noticeably short: add unused base-resume bullets for the roles shown while they fit. Added bullets go through the full verifier.
+- Over one page: remove one bullet and measure again, until it fits. The last project goes first, then the top project down to 2 bullets, then the oldest role with more than one.
+- 4 or more lines free: add unused base-resume bullets for the entries shown while they fit, unless they repeat a fact already there. Added bullets go through the full verifier.
+- `talent-radar tailor` saves a preview PDF in `output/drafts/`.
 - The job moves to `draft_ready` after this step instead of at the end of S8.5.
 - Record what was added or removed on the draft.
 **Acceptance criteria**
@@ -980,7 +981,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Acceptance criteria**
 - [ ] FakeLLM endpoint tests: generate, progress, approve and download, generate again
 - [ ] A second request while a draft is running starts nothing
-- [ ] No download before approval, and no approval before the fact check passes
+- [ ] No download before approval, and no approval before the fact check passes or while the resume is over one page
 - [ ] If the server stops or drafting fails, the job stays `shortlisted` and can be tried again
 - [ ] Same `Host` and `Origin` checks as S14.0; no button that submits an application
 **Out of scope:** Changes view (S9.1), editing and rejecting (S9.2), generating for several jobs at once.

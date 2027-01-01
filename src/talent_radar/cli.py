@@ -323,7 +323,7 @@ def tailor(
     job_id: Annotated[int, typer.Argument(help="A shortlisted job.", min=1, max=MAX_ID)],
 ) -> None:
     """Draft a tailored resume for a shortlisted job. Costs money."""
-    from talent_radar.pipeline.tailor import format_draft, tailor_job
+    from talent_radar.pipeline.tailor import format_draft, preview_filename, tailor_job
     from talent_radar.pipeline.tracking import TrackingError
     from talent_radar.profile import load_profile
     from talent_radar.resume import load_base_resume
@@ -344,6 +344,10 @@ def tailor(
         typer.echo(str(error), err=True)
         raise typer.Exit(code=1) from error
     typer.echo(format_draft(result))
+    path = settings.output_dir / "drafts" / preview_filename(result)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(result.pdf)
+    typer.echo(f"Preview: {path}")
     _print_elapsed(started)
 
 
