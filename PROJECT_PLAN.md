@@ -157,9 +157,9 @@ Discovery finds **companies**, not jobs. Matching openings still come from the G
 | Source | Role | Notes |
 |---|---|---|
 | Hand seed (`companies.yaml`) | M1 starting watchlist | 75–100 high-signal companies (YC hiring in NYC / Remote-US, known FDE employers, a few NYC portfolio picks). Pin these. |
-| YC directory dump (e.g. yc-oss JSON) | Candidate names + websites | Filter by location / hiring when fields exist; then `detect-ats` + probe. |
+| YC directory dump (e.g. yc-oss JSON) | Candidate names + websites | First source to build. Filter by team size, location and hiring flag, starting with New York companies of 2–50 people; then `detect-ats` + probe. |
 | Public ATS board directories (e.g. LastRound-style Greenhouse/Lever/Ashby slug lists) | Candidate slugs | No reliable location field — probe boards lightly and keep companies with a title+location match. Full ~10k sweeps are **optional and later**, after filters and cost limits are proven. Weekly cadence at most; daily poll only the watchlist matches. |
-| VC / "fastest growing" lists | Weak candidate names | Prefer downloadable or manually curated files under `config/discovery_sources/`. Do not scrape sites whose terms forbid it. Use growth lists as a **weak priority tiebreaker**, never as a hard filter — a live matching posting beats headcount growth. |
+| VC / "fastest growing" lists | Weak candidate names | Prefer downloadable or manually curated files under `config/discovery_sources/`. Do not scrape sites whose terms forbid it. Use growth lists (not team size) as a **weak priority tiebreaker**, never as a hard filter — a live matching posting beats headcount growth. |
 
 **Commands (shape):**
 1. `discover candidates` — refresh candidate files into a reviewable candidate set (not yet on the watchlist).
@@ -179,11 +179,12 @@ Discovery finds **companies**, not jobs. Matching openings still come from the G
 - All timestamps are timezone-aware (`timestamptz`).
 - Deleting a job cascades to its assessments, drafts, applications and labels. `llm_calls.job_id` and `llm_calls.run_id` are set to null instead, so cost history survives.
 
-- **companies**: id, name, ats_type, ats_slug, careers_url, notes, pinned, discovered_via, priority, last_matched_at, last_polled_at, poll_tier, created_at, updated_at
+- **companies**: id, name, ats_type, ats_slug, careers_url, notes, pinned, discovered_via, priority, team_size, last_matched_at, last_polled_at, poll_tier, created_at, updated_at
   - The active watchlist. Jobs from Hacker News or alert emails that mention a company not on the watchlist leave `jobs.company_id` null (no automatic company row).
   - `pinned`: true for seed entries from `companies.yaml`; discovery never removes pinned rows.
   - `discovered_via`: `seed` | `yc` | `ats_directory` | `vc_list` | `manual` | … (how this company entered the watchlist).
-  - `priority`: integer (higher = score and poll first when the daily budget is tight). Seed/YC defaults higher than cold directory hits.
+  - `priority`: integer (higher = score and poll first when the daily budget is tight). Favorites 200; promoted New York companies with 50 people or fewer 150; other seed companies 100; other promoted companies 50.
+  - `team_size`: nullable; copied from the discovery source when known (added in S16.3).
   - `last_matched_at`: last time a job from this company passed the title+location hard filters (drives hot vs cold polling).
   - `poll_tier`: `hot` (daily) or `cold` (weekly). Hot = matched recently, high priority, or pinned.
 - **jobs**: id, company_id (nullable), company_name, source, source_job_id, url, title, location, remote_type, salary_min, salary_max, description_text, posted_at, first_seen_at, last_seen_at, is_active, dedupe_key, description_hash, canonical_job_id (for duplicates), status, status_reason, updated_at
@@ -424,8 +425,9 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 | M1 | E1, E2 |
 | M2 | E3, E5, E6, S9.3, S14.0 (jobs page) |
 | M3 | S8.1–S8.5, S8.8–S8.11, S14.5, E9 |
+| M2.5a | S16.1–S16.3, S16.6 (small New York startups; right after S14.5) |
 | M3.5 | S8.6–S8.7 (fabrication eval), E7 (fit eval) |
-| M2.5 | E16 (company discovery) |
+| M2.5b | S16.4–S16.5 (hot/cold polling, optional directory sweep) |
 | M2.6 | E12 alert ingest only (S12.1–S12.2); reply/follow-up stay with later E12 stories |
 | M2.7 | E4 (HN; messier postings, after discovery and alerts) |
 | Ship v1 | E10 |
@@ -456,8 +458,9 @@ All Python lives under `src/talent_radar/`. Code never imports from `config/`, `
 - Label 60+ jobs (including some filtered-out ones) and run the first fit eval.
 - ✅ Eval numbers for the verifier and the fit scores are recorded.
 
-**M2.5: Company discovery**
-- Candidate loaders (seed import, YC dump, optional ATS-directory file), probe with title+location, reviewable promote onto the watchlist, hot/cold polling metadata.
+**M2.5: Company discovery** (in two parts: M2.5a right after S14.5, M2.5b after M3.5)
+- M2.5a targets New York startups with 2–50 people, using team size from the YC directory.
+- Candidate loaders (seed import, YC dump, optional ATS-directory file), probe with team size, title and location filters, reviewable promote onto the watchlist, hot/cold polling metadata.
 - ✅ New matching companies can enter the watchlist without hand-editing YAML for each one; daily ingest still respects priority and budget.
 
 **M2.6: Job-alert email ingest**

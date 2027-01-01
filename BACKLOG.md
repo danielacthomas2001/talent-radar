@@ -6,7 +6,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 
 ## Current order
 
-**This table decides what to build next.** Epic and story numbers are only names. Reordered on 2026-12-29 to bring tracking, resume drafting and review forward: there are already more good matches than applications, so finding more jobs can wait.
+**This table decides what to build next.** Epic and story numbers are only names. Reordered on 2026-12-29 to bring tracking, resume drafting and review forward: there are already more good matches than applications, so finding more jobs can wait. Changed on 2027-01-01: the first part of company discovery moves up to right after S14.5, because most `apply` matches are at large startups and I want more small New York ones (2–50 people).
 
 | Step | Stories | Points | Result | Status |
 |---|---|---|---|---|
@@ -14,11 +14,13 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
-| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1–S8.5 and S8.8 done; **S14.5 next** |
-| 5. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
-| 6. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
-| 7. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
-| 8. Ship v1 | E10 | 5 | Stats, docs and portfolio write-up | |
+| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 | 18 | Generate and download a fact-checked resume from the jobs page | Done |
+| 5. Find small startups | S16.1 → S16.2 → S16.3 → S16.6 | 9 | Small New York startups from the YC directory on the watchlist | **S16.1 next** |
+| 6. Compare | S8.9 → S8.10 | 4 | Add a pasted job; compare tailored resumes with my chat resumes | |
+| 7. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
+| 8. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
+| 9. Find more | S16.4 → S16.5 → S12.1 → S12.2 → E4 | 14 | Hot/cold polling, more companies, alert emails, Hacker News | |
+| 10. Ship v1 | E10 | 5 | Stats, docs and portfolio write-up | |
 | Later | E11, S12.3–S12.4, E13, S14.4, E15 | 21 | v2 and v3 | |
 
 - Don't use tailored resumes before S8.4 and S8.5 are done. They catch invented claims. Until E9 is built, also read every draft against its sources before using it.
@@ -79,7 +81,7 @@ When done: run `make lint` and `make test`, then summarize what changed, any ass
 | E5 | Profile, filters & fit scoring | v1 | 9 |
 | E6 | Digest, shortlisting & scheduling | v1 | 9 |
 | E7 | Fit evaluation | v1 | 5 |
-| E16 | Company discovery (grow the watchlist) | v1 | 12 |
+| E16 | Company discovery (grow the watchlist) | v1 | 13 |
 | E8 | Tailored resume & fabrication verifier | v1 | 25 |
 | E9 | Approval queue | v1 | 8 |
 | E10 | Ship v1: stats, docs, portfolio | v1 | 5 |
@@ -542,18 +544,20 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ---
 
 ## E16: Company discovery (grow the watchlist)
-**Goal:** Find more companies that use Greenhouse/Lever/Ashby and promote them onto the watchlist when they have a matching open role — without turning discovery into a separate job scraper.
-**When:** After M2 (filters, scoring, budget). Before alert-email ingest and Hacker News.
+**Goal:** Find more companies that use Greenhouse/Lever/Ashby and promote them onto the watchlist when they have a matching open role — without turning discovery into a separate job scraper. The first target is small New York startups (2–50 people).
+**When:** S16.1–S16.3 and S16.6 right after S14.5. S16.4–S16.5 later, before alert-email ingest and Hacker News.
 **Depends on:** S2.7 (detect-ats), S5.3 (title/location filters), S3.4 (budget), S2.5 (DB watchlist ingest).
 
 ### S16.1: Candidate schema & loaders · 2 pts · Agent · depends on S2.5, S5.1
 **What this is:** A place to park company names and websites (or known ATS slugs) before they join the watchlist.
 **Scope**
-- Table or store for `discovery_candidates`: name, website/careers_url, suggested `ats_type`/`ats_slug` (nullable), `discovered_via`, raw metadata (json), status (`new` | `probed` | `promoted` | `rejected` | `unsupported_ats`), last_probed_at, notes.
+- Table or store for `discovery_candidates`: name, website/careers_url, suggested `ats_type`/`ats_slug` (nullable), `discovered_via`, `team_size` (nullable int), `locations` (nullable), `is_hiring` (nullable bool), raw metadata (json), status (`new` | `probed` | `promoted` | `rejected` | `unsupported_ats`), last_probed_at, notes.
 - Loaders that read **local data files** only (Hard rule 2): `config/discovery_sources/*.yaml` or checked-in JSON dumps. Ship one fictional fixture plus a documented path for a YC-style dump you download yourself (do not commit large third-party dumps unless license-clear and useful).
+- The YC loader fills `team_size`, `locations` and `is_hiring` from the dump's `team_size`, `all_locations` and `isHiring`, and skips companies whose `status` isn't `Active`. Other sources leave unknown values null.
 - `talent-radar discover candidates [--source yc|manual|…]` refreshes candidates; re-runs don't duplicate the same website/slug.
 **Acceptance criteria**
 - [ ] Fixture loader test creates candidates with `discovered_via` set
+- [ ] YC fixture test: team size, locations and hiring flag are stored; a missing team size stays null, not 0
 - [ ] Re-import is idempotent
 - [ ] README notes how to obtain an allowed YC/directory dump and where to put it
 **Out of scope:** HTTP scraping of VC portfolio HTML pages; probing boards.
@@ -561,7 +565,9 @@ The build order is in [Current order](#current-order) at the top of this file, n
 ### S16.2: Probe candidates · 3 pts · Agent · depends on S16.1, S2.7, S5.3
 **What this is:** For each candidate, figure out the ATS and check whether any live posting matches your title+location rules — cheaply.
 **Scope** (PROJECT_PLAN.md §5.1, §8 [1] light fetch)
-- `talent-radar discover probe [--limit N] [--source …]`:
+- `talent-radar discover probe [--limit N] [--source …] [--max-team-size N] [--location TEXT] [--hiring-only]`:
+  - choose candidates with those filters before any network call. `--max-team-size` and `--location` skip candidates where that value is unknown, and the summary says how many were skipped for that reason
+  - first target: `--source yc --max-team-size 50 --location "New York" --hiring-only` (182 companies with 2–50 people in the 2027-01-01 dump)
   - resolve ATS via known slug or `detect-ats`
   - light-fetch the board when the API allows titles/locations without full descriptions; otherwise fetch normally but still apply title+location **before** storing full text when practical
   - apply the same title+location hard-filter functions as S5.3 (shared code, not a copy)
@@ -570,28 +576,33 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - Update a `runs` row with `kind=discover`.
 **Acceptance criteria**
 - [ ] Fake HTTP + fixture boards: a matching Engineer role in NYC marks the candidate as having matches; a Sales-only board records zero matches
+- [ ] Filter tests: too large, wrong location, not hiring and unknown size are each left out with no request made
 - [ ] Non-matches are not promoted; optional storage of filtered sample jobs uses `filtered_out` with a clear reason (for eval sampling) and does not enqueue LLM scoring
 - [ ] Live spot check on ≤10 candidates documented in the PR summary
 **Out of scope:** Writing to the watchlist (S16.3); full 10k directory sweeps as default.
 
-### S16.3: Promote to watchlist · 2 pts · Agent · depends on S16.2
+### S16.3: Promote to watchlist · 3 pts · Agent · depends on S16.2, S14.0
 **What this is:** You choose which probed matches become daily/weekly poll targets.
 **Scope**
 - `talent-radar discover promote [--matched-only] [--apply] [--max N]`:
-  - default (**without** `--apply`): print a reviewable table / YAML snippet of candidates with matches; change nothing
-  - with `--apply`: upsert into `companies` with `pinned=false`, `discovered_via` from the candidate, default `priority` below pinned seed, `poll_tier=hot` initially, mark candidate `promoted`
+  - default (**without** `--apply`): print a reviewable table / YAML snippet of candidates with matches, including team size; change nothing
+  - with `--apply`: upsert into `companies` with `pinned=false`, `discovered_via` from the candidate, `team_size` copied over, `priority` from the rule below, `poll_tier=hot` initially, mark candidate `promoted`
   - never demote or delete `pinned` seed companies; never create a second row for the same (`ats_type`, `ats_slug`)
+- Priority: a company with a known size of 50 or fewer and a New York location gets **150**, ahead of ordinary seed companies (100) and behind my favorites (200). Any other promoted company gets 50.
+- Add a nullable `companies.team_size` (migration), and show it on jobs-page cards when known. Seed companies have none unless a merge fills it in.
 - Daily promote cap setting (e.g. `DISCOVER_PROMOTE_MAX_PER_DAY`) enforced when `--apply` is used.
 **Acceptance criteria**
 - [ ] Without `--apply`, DB watchlist unchanged (tested)
 - [ ] `--apply` promotes a matched candidate once; second run is a no-op
-- [ ] Promoting a slug that already exists as pinned leaves the pinned row and merges non-destructively
+- [ ] Promoting a slug that already exists as pinned leaves the pinned row and merges non-destructively (its `priority` is unchanged; an empty `team_size` is filled in)
+- [ ] Priority tests: small New York company, large company, unknown size
+- [ ] The jobs page shows team size when known and nothing when unknown
 **Out of scope:** Auto-promote on a schedule (optional later; not required for v1).
 
 ### S16.4: Hot/cold polling · 2 pts · Agent · depends on S16.3, S2.5, S5.4
 **What this is:** Stop hammering boards that never match you; keep favorites and recent matches fresh.
 **Scope**
-- Rules: `pinned` or `priority >= HOT_PRIORITY_MIN` or `last_matched_at` within `HOT_MATCH_DAYS` (e.g. 30) → `poll_tier=hot`; otherwise after a quiet period → `cold`.
+- Rules: `pinned` or `priority >= HOT_PRIORITY_MIN` or `last_matched_at` within `HOT_MATCH_DAYS` (e.g. 30) → `poll_tier=hot`; otherwise after a quiet period → `cold`. Set `HOT_PRIORITY_MIN` above 150, or small startups promoted in S16.3 would never go cold.
 - Ingest (S2.5) polls `hot` every run and `cold` only if due (weekly) or `--include-cold`.
 - `talent-radar watchlist list` shows tier, priority, last_matched_at, discovered_via.
 **Acceptance criteria**
@@ -611,10 +622,10 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Out of scope:** Scheduling a 10k sweep inside the daily cron.
 
 ### S16.6: First discovery batch · 1 pt · Daniel · depends on S16.3
-**What this is:** You download an allowed YC (and optionally directory) dump, probe, and promote real matches.
+**What this is:** You download the YC dump (`https://yc-oss.github.io/api/companies/all.json`), probe small New York startups first, and promote real matches.
 **Acceptance criteria**
-- [ ] At least 25 promoted non-seed companies with a documented `discovered_via`
-- [ ] Seed pinned list still intact; `stats` shows shortlists by `discovered_via` after a few days of use
+- [ ] All YC candidates with 2–50 people in New York that are hiring have been probed, and every real match promoted. Aim for 25; if fewer match, note how many had no supported board and consider moving S12.1–S12.2 up
+- [ ] Seed pinned list still intact; after a few days, check how many `apply` matches come from promoted companies (`stats` will show this once S10.1 is built)
 
 ---
 
@@ -972,17 +983,18 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **What this is:** A button on a job that writes a tailored, fact-checked resume, and one that approves and downloads it. Nothing is generated unless I ask.
 **Scope**
 - **Generate resume** on jobs in Matches and Shortlisted. A `scored` job is shortlisted first. It calls the same function as `talent-radar tailor`.
-- It runs in the background, and the card shows the current step: drafting, checking, fitting the page. Only one draft at a time per job, so a double click doesn't pay twice.
-- When it's done, the card shows what was replaced, dropped or flagged, the page count, and a preview of the PDF marked as not yet approved.
-- **Approve and download** marks the draft and job `approved`, saves the PDF to `output/<company>_<title>.pdf` and downloads it. An approved resume can be downloaded again.
-- **Generate again** returns the job to `shortlisted`, marks the old draft `rejected` (replaced) and starts a new one.
+- A form first shows the rough cost and takes an optional note on what to lead with.
+- It runs in the background, and the card shows the current step: drafting, checking, fitting the page. Only one draft at a time, so a double click doesn't pay twice; other jobs wait their turn.
+- When it's done, the card shows what was replaced, dropped or flagged, the page count, and a preview of the PDF with a DRAFT watermark.
+- **Approve and download** marks the draft and job `approved`, saves the PDF to `output/resumes/<job ID>-<company>-<title>.pdf` and downloads it as `<my name>_Resume_<company>.pdf`. The rules and page count are checked again first. An approved resume can be downloaded again.
+- **Generate again** starts a new one. The old draft, even an approved one, is kept until the new one is saved, then marked `rejected` (replaced).
 - Shortlisted also shows `approved` jobs, with their state. (`draft_ready` jobs, and **Mark applied** on them, were done in S8.5.)
 - Clear messages when the daily budget is used up (scoring shares it), the posting has closed, or drafting failed.
 **Acceptance criteria**
 - [ ] FakeLLM endpoint tests: generate, progress, approve and download, generate again
 - [ ] A second request while a draft is running starts nothing
 - [ ] No download before approval, and no approval before the fact check passes or while the resume is over one page
-- [ ] If the server stops or drafting fails, the job stays `shortlisted` and can be tried again
+- [ ] If the server stops or drafting fails, the job keeps its status and earlier draft, and can be tried again
 - [ ] Same `Host` and `Origin` checks as S14.0; no button that submits an application
 **Out of scope:** Changes view (S9.1), editing and rejecting (S9.2), generating for several jobs at once.
 
