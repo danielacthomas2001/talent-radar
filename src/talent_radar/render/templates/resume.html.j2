@@ -34,10 +34,12 @@
   ul { list-style: none; }
   li { margin: 0 0 1pt 18pt; }
   li::before { content: "•"; display: inline-block; width: 9pt; margin-left: -9pt; }
+  .watermark { position: fixed; top: 300pt; left: 0; width: 540pt; text-align: center; font-size: 120pt; line-height: 130pt; font-weight: bold; color: #0000001a; transform: rotate(-35deg); }
   .skills p { margin-bottom: 1pt; }
 </style>
 </head>
 <body>
+{% if draft %}<div class="watermark">DRAFT</div>{% endif %}
 <h1>{{ resume.name }}</h1>
 <p class="contact">
   {{- resume.email }}{% if resume.phone %} | {{ resume.phone }}{% endif %}

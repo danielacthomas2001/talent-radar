@@ -25,9 +25,12 @@ def serve(port: int, *, open_browser: bool = True) -> None:
         # The socket is already listening, so the browser waits until the app is ready.
         if open_browser:
             webbrowser.open(url)
-        config = uvicorn.Config(create_app(port), log_config=None, log_level="warning")
+        app = create_app(port)
+        config = uvicorn.Config(app, log_config=None, log_level="warning")
         with contextlib.suppress(KeyboardInterrupt):
             uvicorn.Server(config).run(sockets=[listener])
+        for job_id in app.state.resumes.active():
+            print(f"Stopped before the resume for #{job_id} was done. Nothing was saved.")
 
 
 def listen(port: int) -> socket.socket:

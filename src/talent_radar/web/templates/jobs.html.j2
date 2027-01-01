@@ -32,52 +32,7 @@
 <p>No jobs here{% if min_score is not none %} with a score of {{ min_score }} or more{% endif %}.</p>
 {% endif %}
 {% for job in jobs %}
-<article id="job-{{ job.job_id }}" data-job="{{ job.job_id }}">
-<h2>{% if job.link %}<a href="{{ job.link }}" target="_blank" rel="noopener noreferrer">{{ job.title }}</a>{% else %}{{ job.title }}{% endif %}</h2>
-<p class="company">{{ job.company }}{% if not job.on_board %} <span class="tag">off board</span>{% endif %}{% if job.draft_ready %} <span class="tag">draft ready</span>{% endif %}</p>
-<p class="muted">
-{% if job.decision %}<span class="tag {{ job.decision }}">{{ job.score }} {{ job.decision }}</span>{% else %}<span class="tag">not scored</span>{% endif %}
-
-{{ job.locations | join("; ") or "location not listed" }}{% if job.posted %} · posted {{ job.posted.strftime("%b") }} {{ job.posted.day }}, {{ job.posted.year }}{% endif %} · #{{ job.job_id }}
-</p>
-{% if job.reason %}<p>{{ job.reason }}</p>{% endif %}
-
-{% if job.caveats %}<p class="caveat">Note: {{ job.caveats | join("; ") }}</p>{% endif %}
-
-{% if tab.value == "shortlisted" and job.status_note %}<p class="mine">My note: {{ job.status_note }}</p>{% endif %}
-
-{% if tab.value == "applied" %}
-<p class="mine">{{ job.status_note or "applied" }}{% if job.contact %} · contact: {{ job.contact }}{% endif %}</p>
-{% if job.application_note %}<p class="mine">My note: {{ job.application_note }}</p>{% endif %}
-{% else %}
-<div class="actions">
-{% if tab.value == "matches" %}
-<button type="button" data-open="shortlist" aria-expanded="false">Shortlist</button>
-{% endif %}
-<button type="button" data-open="applied" aria-expanded="false">Mark applied</button>
-<button type="button" data-open="close" aria-expanded="false" class="quiet">Not interested</button>
-</div>
-{% if tab.value == "matches" %}
-<form data-action="shortlist" hidden>
-<label>Note (optional) <input name="note" autocomplete="off"></label>
-<div class="actions"><button>Save to shortlist</button><button type="button" data-cancel class="quiet">Cancel</button></div>
-</form>
-{% endif %}
-<form data-action="applied" hidden>
-<p>For an application you've already sent. This only records it.</p>
-<label>Date <input type="date" name="applied_on" required></label>
-<label>Channel (optional) <input name="channel" placeholder="{{ default_channel }}" autocomplete="off"></label>
-<label>Contact (optional) <input name="contact" autocomplete="off"></label>
-<label>Note (optional) <input name="note"{% if tab.value == "shortlisted" and job.status_note %} placeholder="Leave empty to keep your shortlist note"{% endif %} autocomplete="off"></label>
-<div class="actions"><button>Save as applied</button><button type="button" data-cancel class="quiet">Cancel</button></div>
-</form>
-<form data-action="close" hidden>
-<p>Close this job for good? This can't be undone.</p>
-<div class="actions"><button>Close job</button><button type="button" data-cancel class="quiet">Cancel</button></div>
-</form>
-{% endif %}
-<p class="result" role="status" tabindex="-1"></p>
-</article>
+{% include "card.html.j2" %}
 {% endfor %}
 {% if total > jobs | length %}
 <p><a href="{{ query(tab, next_limit) }}#job-{{ jobs[-1].job_id }}">Show more</a></p>

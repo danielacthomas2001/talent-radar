@@ -8,7 +8,6 @@ takes everything else on the page from the experience bank. Every sentence is th
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -36,7 +35,7 @@ from talent_radar.pipeline.factcheck import (
 )
 from talent_radar.pipeline.fit import JobEvidence
 from talent_radar.pipeline.onepage import PageFit, fit_to_page, format_fit
-from talent_radar.pipeline.tracking import TrackingError, _find_job
+from talent_radar.pipeline.tracking import PICKED_STATUSES, TrackingError, _find_job
 from talent_radar.profile import Education, Experience, ExperienceBank, Fact, Project
 from talent_radar.render.pdf import RenderError, require_pdf_support
 from talent_radar.resume import (
@@ -114,7 +113,6 @@ class TailorResult:
     content: DraftContent
     assembled: AssembledResume
     report: VerifierReport
-    pdf: bytes
     cost_usd: Decimal
 
 
@@ -145,15 +143,13 @@ def tailor_job(
 ) -> TailorResult:
     """Draft and fact-check a resume for `job_id`, save it and make the job `draft_ready`.
 
-    Commits after every LLM call, so that money spent is always recorded. An earlier unapproved
-    draft for the job is kept but marked replaced. Raises `TailorError`, leaving the job and its
-    earlier draft unchanged, when no checked draft came out of it.
+    Commits after every LLM call, so that money spent is always recorded. An earlier draft
+    for the job, even an approved one, is kept but marked replaced. Raises `TailorError`, leaving
+    the job and its earlier draft unchanged, when no checked draft came out of it.
     """
     report = on_progress or (lambda _step: None)
     job, label = _find_job(session, job_id)
-    _require_tailorable(job, label)
-    if not job.is_active:
-        raise TailorError(f"{label}: this posting is no longer on the company's board")
+    require_tailorable(job, label)
     note = job.status_reason
 
     places = confidential_places(bank, base, note)
@@ -205,7 +201,7 @@ def tailor_job(
             bank, base_resume, answer.resume, ask, model=verify_model, on_progress=report
         )
         rejected = [s.original for s in verifier_report.sentences if s.action != Action.KEPT]
-        resume, page, page_fit = fit_to_page(
+        resume, _, page_fit = fit_to_page(
             bank, base_resume, resume, ask, avoid=frozenset(rejected), on_progress=report
         )
     except (BudgetExceeded, LLMOutputError, NoSummaryLeft) as error:
@@ -220,7 +216,7 @@ def tailor_job(
         logger.warning("unknown skills dropped", extra={"job_id": job.id, "skill_ids": dropped})
     # The job may have been closed or marked applied while the model was writing.
     session.refresh(job, with_for_update=True)
-    _require_tailorable(job, label)
+    _require_picked(job, label)
     content = DraftContent(
         resume=resume,
         notes=answer.notes,
@@ -235,7 +231,7 @@ def tailor_job(
         select(Draft).where(
             Draft.job_id == job.id,
             Draft.type == DraftType.RESUME,
-            Draft.status == DraftStatus.DRAFT,
+            Draft.status != DraftStatus.REJECTED,
         )
     ):
         old.status = DraftStatus.REJECTED
@@ -247,8 +243,10 @@ def tailor_job(
         verifier_report=verifier_report.model_dump(mode="json"),
     )
     session.add(draft)
+    # Passing the note on keeps it visible on the job.
+    if job.status == JobStatus.APPROVED:
+        transition_status(job, JobStatus.SHORTLISTED, reason=job.status_reason)
     if job.status == JobStatus.SHORTLISTED:
-        # Passing the note on keeps it visible on the job.
         transition_status(job, JobStatus.DRAFT_READY, reason=job.status_reason)
     session.commit()
     return TailorResult(
@@ -257,14 +255,20 @@ def tailor_job(
         content=content,
         assembled=assemble_resume(bank, resume),
         report=verifier_report,
-        pdf=page.pdf,
         cost_usd=calls.cost,
     )
 
 
-def _require_tailorable(job: Job, label: str) -> None:
-    """A `draft_ready` job can be tailored again, which replaces its draft."""
-    if job.status not in {JobStatus.SHORTLISTED, JobStatus.DRAFT_READY}:
+def require_tailorable(job: Job, label: str) -> None:
+    """Raise `TailorError` unless a resume can be written for `job`."""
+    _require_picked(job, label)
+    if not job.is_active:
+        raise TailorError(f"{label}: this posting is no longer on the company's board")
+
+
+def _require_picked(job: Job, label: str) -> None:
+    """A job that already has a resume can be tailored again, which replaces it."""
+    if job.status not in PICKED_STATUSES:
         hint = ". Shortlist it first" if job.status == JobStatus.SCORED else ""
         raise TailorError(
             f"{label}: only shortlisted jobs can be tailored, and its status is "
@@ -430,12 +434,6 @@ def confidential_places(bank: ExperienceBank, base: BaseResume, note: str | None
 
 
 # --- Terminal output ---
-
-
-def preview_filename(result: TailorResult) -> str:
-    """Such as `4608-ramp-software-engineer-draft.pdf`. The label starts with the job number."""
-    name = re.sub(r"[^a-z0-9]+", "-", result.job_label.lower()).strip("-")
-    return f"{name[:80].rstrip('-')}-draft.pdf"
 
 
 def format_draft(result: TailorResult) -> str:

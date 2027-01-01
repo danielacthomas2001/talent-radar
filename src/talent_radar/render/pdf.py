@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -23,6 +24,9 @@ POINTS_PER_PIXEL = 0.75
 PAGE_MARGIN = 36.0  # points
 LINE_HEIGHT = 12.1  # points, one line of body text
 END_MARKER = "resume-end"
+
+# The jobs page can preview one resume while another is being fitted. One at a time is safe.
+_render_lock = threading.Lock()
 
 
 class RenderError(Exception):
@@ -49,12 +53,25 @@ class RenderedResume:
 
 def require_pdf_support() -> None:
     """Raise `RenderError` if PDFs can't be made here. Call it before doing paid work."""
-    _load_weasyprint()
+    with _render_lock:
+        _load_weasyprint()
 
 
-def render_resume(resume: AssembledResume) -> RenderedResume:
-    """Render `resume` to PDF. Never shrinks or cuts anything to make it fit."""
-    document = _load_weasyprint().HTML(string=_render_html(resume), base_url=RENDER_DIR).render()
+def render_resume(resume: AssembledResume, *, draft: bool = False) -> RenderedResume:
+    """Render `resume` to PDF. Never shrinks or cuts anything to make it fit.
+
+    `draft` adds a watermark, which doesn't change the layout.
+    """
+    with _render_lock:
+        return _render(resume, draft=draft)
+
+
+def _render(resume: AssembledResume, *, draft: bool) -> RenderedResume:
+    document = (
+        _load_weasyprint()
+        .HTML(string=_render_html(resume, draft=draft), base_url=RENDER_DIR)
+        .render()
+    )
     page_count = len(document.pages)
     space_left = 0.0
     if page_count == 1:
@@ -66,7 +83,7 @@ def render_resume(resume: AssembledResume) -> RenderedResume:
     )
 
 
-def _render_html(resume: AssembledResume) -> str:
+def _render_html(resume: AssembledResume, *, draft: bool) -> str:
     environment = Environment(
         loader=PackageLoader("talent_radar", "render/templates"),
         autoescape=True,
@@ -76,7 +93,9 @@ def _render_html(resume: AssembledResume) -> str:
     )
     environment.filters["href"] = lambda link: link if "://" in link else f"https://{link}"
     template = environment.get_template("resume.html.j2")
-    return template.render(resume=resume, page_margin=PAGE_MARGIN, end_marker=END_MARKER)
+    return template.render(
+        resume=resume, page_margin=PAGE_MARGIN, end_marker=END_MARKER, draft=draft
+    )
 
 
 def _load_weasyprint() -> ModuleType:

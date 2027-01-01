@@ -23,10 +23,15 @@ FOLLOW_UP_BUSINESS_DAYS = 5
 DEFAULT_CHANNEL = "company site"
 
 # What `jobs list` shows unless a status is given.
-DEFAULT_STATUSES = (JobStatus.SCORED, JobStatus.SHORTLISTED, JobStatus.DRAFT_READY)
+DEFAULT_STATUSES = (
+    JobStatus.SCORED,
+    JobStatus.SHORTLISTED,
+    JobStatus.DRAFT_READY,
+    JobStatus.APPROVED,
+)
 
-# Jobs I want to apply to. A finished draft doesn't change what I can do with the job.
-PICKED_STATUSES = (JobStatus.SHORTLISTED, JobStatus.DRAFT_READY)
+# Jobs I want to apply to. A finished resume doesn't change what I can do with the job.
+PICKED_STATUSES = (JobStatus.SHORTLISTED, JobStatus.DRAFT_READY, JobStatus.APPROVED)
 
 NOT_INTERESTED = "not interested"
 
@@ -176,7 +181,7 @@ def list_jobs(
 ) -> tuple[list[JobRow], int]:
     """The best matching jobs, and how many matched in total.
 
-    Without `status`: live scored, shortlisted and draft-ready jobs, leaving out `skip`.
+    Without `status`: live scored jobs and those I picked, leaving out `skip`.
     With it: every job in that status.
     """
     query = select(Job, Assessment.fit_score, Assessment.decision).outerjoin(

@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.5, S8.8, S9.3 and S14.0. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.5, S8.8, S9.3, S14.0 and S14.5. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2027-01-01 (after S8.8). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2027-01-01 (after S14.5). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -19,8 +19,8 @@ Last checked against the code on 2027-01-01 (after S8.8). If a story changes som
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
-| E8 Tailored resume | Schemas, base resume, PDF, tailoring, fact check and one-page fit built (S8.1–S8.5, S8.8) | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `pipeline/factcheck.py`, `pipeline/onepage.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
-| E14 Web UI | Jobs page built (S14.0). Generating and downloading resumes is S14.5; editing them is S9.2 | `web/` |
+| E8 Tailored resume | Schemas, base resume, PDF, tailoring, fact check and one-page fit built (S8.1–S8.5, S8.8) | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `pipeline/factcheck.py`, `pipeline/onepage.py`, `pipeline/drafts.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
+| E14 Web UI | Jobs page built (S14.0), with generating, approving and downloading resumes (S14.5). Editing them is S9.2 | `web/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
@@ -112,7 +112,7 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 | `llm_calls` | One row per LLM attempt | Yes, by `score` and `tailor` |
 | `assessments` | Evidence, score and decision per scoring. Several rows per job after `--rescore` | Yes, by `score` |
 | `applications` | Applications I made myself | Yes, by `mark-applied` |
-| `drafts` | Tailored resumes with their fact-check report | Yes, by `tailor` |
+| `drafts` | Tailored resumes with their fact-check report | Yes, by `tailor` and the jobs page |
 | `labels` | Eval labels | No (E7) |
 
 **Conventions**
@@ -418,7 +418,7 @@ flowchart LR
 
 ### Tailoring (S8.3)
 
-`tailor_job()` drafts, fact-checks and fits a resume for one active `shortlisted` or `draft_ready` job, then makes it `draft_ready`. `talent-radar tailor` is a thin wrapper, and the jobs page will call the same function (S14.5).
+`tailor_job()` drafts, fact-checks and fits a resume for one active `shortlisted`, `draft_ready` or `approved` job, then makes it `draft_ready`. `talent-radar tailor` and the jobs page both call it.
 
 - **Checks before paying:** the job's status, whether PDFs can be made, details missing from the bank, and `never_mention` names in anything the prompt would contain except the posting. That last error names the place, never the name. Lines of an old assessment that contain one are left out of the prompt.
 - **The model must show the base resume's roles,** and code puts them in the base order. It picks the bullets, projects and skills. Other roles and education can only support summary sentences.
@@ -426,7 +426,7 @@ flowchart LR
 - **`drafts.content` is a `DraftContent`:** the `TailoredResume`, `TailorNotes`, a copy of the shortlist note, the assessment used, the model, the prompt version and the `PageFit` (none on drafts made before S8.8).
 - **Commits:** it commits before and after every call (so a failed call still counts towards the budget) and with the draft. The job is locked and its status checked again before saving, because the call can take a minute.
 - **Nothing is saved unless the draft was checked.** If a call fails, the job and any earlier draft stay as they were. The digest lists drafts only for `draft_ready` jobs.
-- **A new draft** marks the job's earlier unapproved one `rejected`, with "replaced by a newer draft".
+- **A new draft** marks the job's earlier one `rejected`, even if it was approved, with "replaced by a newer draft". This happens only once the new one is saved.
 
 ### Rule check (S8.4)
 
@@ -457,23 +457,40 @@ flowchart LR
 
 `fit_to_page()` in `pipeline/onepage.py` runs after the fact check. It renders the real PDF after each change (about 0.3 seconds) and only moves whole bullets.
 
-- **Too long:** it removes the last bullet of the last project, then of the top project down to 2, then of the oldest role with more than one. This relies on the tailoring prompt listing the most relevant first. If nothing is left to remove, the draft is saved with a warning, and S14.5 must not let it be approved.
+- **Too long:** it removes the last bullet of the last project, then of the top project down to 2, then of the oldest role with more than one. This relies on the tailoring prompt listing the most relevant first. If nothing is left to remove, the draft is saved with a warning, and `approve_draft()` refuses it.
 - **4 or more lines free:** it adds unused base bullets that share no fact with their entry, after one `verify` call for all of them. Any finding, even a warning, rules a bullet out. If that call fails, the resume is kept as it is.
 - **It never adds after removing,** so it can't swap a tailored bullet for a base one.
-- **Preview:** the `tailor` command writes the PDF to `output/drafts/`. `tailor_job()` only returns the bytes, and `drafts.rendered_path` stays empty until S14.5.
+- **Preview:** the `tailor` command writes a PDF to `output/drafts/`, with a DRAFT watermark that doesn't change the layout (`render_resume(..., draft=True)`).
 
-## E14: Jobs page (S14.0)
+### Approving (S14.5)
 
-`talent-radar web` serves one page on `127.0.0.1` until Ctrl+C. `create_app(port, scope)` builds the app; tests pass their own session scope.
+`pipeline/drafts.py` previews, approves and downloads. `current_draft()` is the job's newest resume that isn't `rejected`.
+
+- **`approve_draft()` checks again,** because the bank may have changed since: the rules, `never_mention` names anywhere on the page, and the page count. It also refuses a draft with no verifier report, and any but the newest. It makes no LLM call.
+- **It saves the PDF** to `output/resumes/<job ID>-<company>-<title>.pdf`, sets `drafts.rendered_path` (relative to the project root), and moves the draft and job to `approved`. The download is that file, named `<my name>_Resume_<company>.pdf`.
+- **One render at a time:** `render_resume()` holds a lock, because the page can show a preview while another resume is being fitted.
+
+## E14: Jobs page (S14.0, S14.5)
+
+`talent-radar web` serves one page on `127.0.0.1` until Ctrl+C. `create_app(port, scope, load_files)` builds the app; tests pass their own session scope, settings and profile.
 
 - **The buttons call `pipeline/tracking.py`,** like the CLI. A `TrackingError` becomes a 409 whose `message` is shown on that job's card, and the session rolls back.
 - **Matches** has live `scored` jobs without `skip`, in the digest's order (both use `match_order()` from `digest.py`, as does Shortlisted). Jobs already sent in a digest are included.
-- **Shortlisted and Applied** include postings that left the board. Shortlisted also has `draft_ready` jobs, marked "draft ready". S14.5 must add `approved`, and E12 `replied` and `follow_up_due`.
-- **A `draft_ready` job works like a shortlisted one:** its note can be changed, and it can be closed or marked applied. Applying goes through `shortlisted`, so an unused draft is never recorded as approved.
-- **Not interested** (`close_job()`) moves a `scored`, `shortlisted` or `draft_ready` job to `closed`, which is terminal. It refuses other statuses, so an out-of-date page can't close an application.
+- **Shortlisted and Applied** include postings that left the board. Shortlisted also has `draft_ready` and `approved` jobs, with a tag. E12 must add `replied` and `follow_up_due`.
+- **A `draft_ready` or `approved` job works like a shortlisted one** (`PICKED_STATUSES`): its note can be changed, and it can be closed or marked applied. From `draft_ready`, applying goes through `shortlisted`, so an unused draft is never recorded as approved.
+- **Not interested** (`close_job()`) moves a `scored` job or one in `PICKED_STATUSES` to `closed`, which is terminal. It refuses other statuses, so an out-of-date page can't close an application.
 - **An untouched date isn't sent.** Otherwise an out-of-date page could replace the date of an application already recorded.
 - **Other sites are kept out:** the `Host` must be ours (against DNS rebinding), and any request that changes something needs our own `Origin`. A missing `Origin` is refused, so `curl` needs the header too. The Content-Security-Policy blocks inline scripts and styles, so keep them in `web/static/`.
-- FastAPI's docs pages are turned off. S14.5 may need them.
+- FastAPI's docs pages are turned off.
+
+### Generating resumes (S14.5)
+
+- **`ResumeQueue` (`web/generate.py`)** runs `tailor_job()` on one background thread, so two jobs can't race for the daily budget. A job already queued or being written isn't started again. This doesn't cover a `tailor` command running in a terminal at the same time.
+- **Progress is kept in memory.** The page asks for it every 2 seconds, also after a reload. If the server stops, the draft is lost (calls already made are still paid for) and any earlier one is unchanged.
+- **Generate** shortlists a `scored` job first. Its note is saved as the shortlist note, which the tailoring prompt already uses.
+- **`GET /jobs/<id>/card`** returns one card's HTML, which replaces the one on the page when a resume is done or approved.
+- **Approving sends the draft's ID,** so an out-of-date page can't approve a draft I haven't seen.
+- **Testing:** in `tests/test_web_resumes.py` the background thread shares the test's session, so wait for it (`wait()`) before using the session.
 
 ## Gotchas
 

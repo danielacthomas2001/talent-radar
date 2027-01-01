@@ -1,0 +1,93 @@
+{% set now = progress[job.job_id] if tab.value != "applied" else none %}
+<article id="job-{{ job.job_id }}" data-job="{{ job.job_id }}"{% if now and now.active %} data-generating{% endif %}>
+<h2>{% if job.link %}<a href="{{ job.link }}" target="_blank" rel="noopener noreferrer">{{ job.title }}</a>{% else %}{{ job.title }}{% endif %}</h2>
+<p class="company">{{ job.company }}{% if not job.on_board %} <span class="tag">off board</span>{% endif %}{% if job.resume_state %} <span class="tag">{{ job.resume_state }}</span>{% endif %}</p>
+<p class="muted">
+{% if job.decision %}<span class="tag {{ job.decision }}">{{ job.score }} {{ job.decision }}</span>{% else %}<span class="tag">not scored</span>{% endif %}
+
+{{ job.locations | join("; ") or "location not listed" }}{% if job.posted %} · posted {{ job.posted.strftime("%b") }} {{ job.posted.day }}, {{ job.posted.year }}{% endif %} · #{{ job.job_id }}
+</p>
+{% if job.reason %}<p>{{ job.reason }}</p>{% endif %}
+
+{% if job.caveats %}<p class="caveat">Note: {{ job.caveats | join("; ") }}</p>{% endif %}
+
+{% if tab.value == "shortlisted" and job.status_note %}<p class="mine">My note: {{ job.status_note }}</p>{% endif %}
+
+{% if job.resume and not job.resume.approved and tab.value != "applied" %}
+<p>Resume draft: {% if job.resume.page_count %}{{ job.resume.page_count }} page{{ "s" if job.resume.page_count > 1 }}, {% endif %}fact-checked{% if not job.resume.changes %}, nothing had to change{% endif %}. The checks can miss things, so read it before approving.</p>
+{% for title, items, open in [("Worth a second look", job.resume.warnings, true), ("What the checks changed", job.resume.changes, false)] if items %}
+<details{% if open %} open{% endif %}>
+<summary>{{ title }} ({{ items | length }})</summary>
+<ul>
+{% for item in items %}
+<li><strong>{{ item.what }}</strong>
+{% if item.before %}<br><span class="muted">{{ "Before: " if item.after }}{{ item.before }}</span>{% endif %}
+
+{% if item.after %}<br>{{ "Now: " if item.before }}{{ item.after }}{% endif %}
+
+{% for reason in item.why %}<br><span class="caveat">Why: {{ reason }}</span>{% endfor %}
+</li>
+{% endfor %}
+</ul>
+</details>
+{% endfor %}
+{% endif %}
+
+{% if tab.value == "applied" %}
+<p class="mine">{{ job.status_note or "applied" }}{% if job.contact %} · contact: {{ job.contact }}{% endif %}</p>
+{% if job.application_note %}<p class="mine">My note: {{ job.application_note }}</p>{% endif %}
+
+{% if job.resume and job.resume.approved %}<div class="actions"><a class="button" href="/jobs/{{ job.job_id }}/resume">Download resume</a></div>{% endif %}
+
+{% else %}
+<div class="actions">
+{% if tab.value == "matches" %}
+<button type="button" data-open="shortlist" aria-expanded="false">Shortlist</button>
+{% endif %}
+{% if job.resume and job.resume.approved %}
+<a class="button" href="/jobs/{{ job.job_id }}/resume">Download resume</a>
+{% elif job.resume %}
+<a class="button" href="/jobs/{{ job.job_id }}/preview" target="_blank" rel="noopener">Preview</a>
+<button type="button" data-open="approve" aria-expanded="false">Approve and download</button>
+{% endif %}
+{% if job.can_generate %}
+<button type="button" data-open="generate" aria-expanded="false">{{ "Generate again" if job.resume else "Generate resume" }}</button>
+{% endif %}
+<button type="button" data-open="applied" aria-expanded="false">Mark applied</button>
+<button type="button" data-open="close" aria-expanded="false" class="quiet">Not interested</button>
+</div>
+{% if tab.value == "matches" %}
+<form data-action="shortlist" hidden>
+<label>Note (optional) <input name="note" autocomplete="off"></label>
+<div class="actions"><button>Save to shortlist</button><button type="button" data-cancel class="quiet">Cancel</button></div>
+</form>
+{% endif %}
+{% if job.resume and not job.resume.approved %}
+<form data-action="approve" hidden>
+<p>Have you read the preview? This saves the resume and downloads it. Nothing is sent.</p>
+<input type="hidden" name="draft_id" value="{{ job.resume.draft_id }}">
+<div class="actions"><button>Approve and download</button><button type="button" data-cancel class="quiet">Cancel</button></div>
+</form>
+{% endif %}
+{% if job.can_generate %}
+<form data-action="generate" hidden>
+<p>The AI writes a resume for this job and checks it against your experience. It takes about a minute and costs about $0.16.{% if job.resume %} This one is kept until the new one is ready.{% endif %}</p>
+<label>What should it lead with? (optional) <input name="note"{% if tab.value == "shortlisted" and job.status_note %} placeholder="Leave empty to use your note above"{% endif %} autocomplete="off"></label>
+<div class="actions"><button>Generate</button><button type="button" data-cancel class="quiet">Cancel</button></div>
+</form>
+{% endif %}
+<form data-action="applied" hidden>
+<p>For an application you've already sent. This only records it.</p>
+<label>Date <input type="date" name="applied_on" required></label>
+<label>Channel (optional) <input name="channel" placeholder="{{ default_channel }}" autocomplete="off"></label>
+<label>Contact (optional) <input name="contact" autocomplete="off"></label>
+<label>Note (optional) <input name="note"{% if tab.value == "shortlisted" and job.status_note %} placeholder="Leave empty to keep your shortlist note"{% endif %} autocomplete="off"></label>
+<div class="actions"><button>Save as applied</button><button type="button" data-cancel class="quiet">Cancel</button></div>
+</form>
+<form data-action="close" hidden>
+<p>Close this job for good? This can't be undone.</p>
+<div class="actions"><button>Close job</button><button type="button" data-cancel class="quiet">Cancel</button></div>
+</form>
+{% endif %}
+<p class="result{% if now and now.failed %} failed{% endif %}" role="status" tabindex="-1">{% if now and (now.active or now.failed) %}{{ now.message }}{% endif %}</p>
+</article>

@@ -36,7 +36,7 @@ from talent_radar.pipeline.tailor import (
     format_draft,
     tailor_job,
 )
-from talent_radar.pipeline.tracking import close_job
+from talent_radar.pipeline.tracking import PICKED_STATUSES, close_job
 from talent_radar.profile import BannedTerm, ExperienceBank, load_profile
 from talent_radar.render.pdf import RenderError
 from talent_radar.resume import BaseResume, build_base_resume, load_base_resume
@@ -211,7 +211,6 @@ def test_draft_is_saved_and_headers_come_from_the_bank(
     assert job.status_reason == "I like their API product"  # still shown on the job
     assert steps == ["drafting", "checking facts", "fitting the page"]
     assert content.page_fit is not None and content.page_fit.fits
-    assert result.pdf.startswith(b"%PDF")
 
 
 @pytest.mark.db
@@ -389,7 +388,7 @@ def test_bad_ids_are_rejected_before_saving(
 @pytest.mark.db
 @pytest.mark.parametrize(
     "status",
-    [s for s in JobStatus if s not in {JobStatus.SHORTLISTED, JobStatus.DRAFT_READY}],
+    [s for s in JobStatus if s not in PICKED_STATUSES],
     ids=lambda s: s.value,
 )
 def test_only_shortlisted_jobs_can_be_tailored(

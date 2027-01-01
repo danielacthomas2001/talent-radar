@@ -36,6 +36,7 @@ article.done { opacity: 0.75; }
 .tag.maybe, .caveat { color: var(--caution); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 button, input { font: inherit; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.button { display: inline-block; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); text-decoration: none; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.6; }
 .quiet { background: none; color: var(--muted); }
@@ -45,3 +46,7 @@ article form input { display: block; width: 100%; }
 .result { white-space: pre-line; color: var(--good); }
 .result.failed { color: var(--bad); }
 .result:focus { outline: none; }
+details { margin: 6px 0; }
+details ul { margin: 4px 0; padding-left: 20px; }
+details li { margin: 6px 0; overflow-wrap: anywhere; }
+.result.working { color: var(--muted); }

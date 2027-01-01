@@ -22,7 +22,7 @@ function showForm(card, action) {
   if (date) {
     date.value = date.max = date.dataset.initial = today();
   }
-  form.querySelector("input, button").focus();
+  form.querySelector("input:not([type=hidden]), button").focus();
 }
 
 function showResult(card, message, failed) {
@@ -40,16 +40,28 @@ async function save(card, form) {
   for (const button of buttons) button.disabled = true;
   let message = "Couldn't save. Check that `talent-radar web` and the database are running.";
   let saved = false;
+  let download = null;
   try {
     const response = await fetch(`/jobs/${card.dataset.job}/${form.dataset.action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    message = (await response.json()).message;
+    const answer = await response.json();
+    message = answer.message;
+    download = answer.download;
     saved = response.ok;
   } catch {
     // The server is down, or it failed without a JSON answer: keep the general message.
+  }
+  if (saved && form.dataset.action === "generate") {
+    watch(card);
+    return;
+  }
+  if (saved && download) {
+    window.location.assign(download); // an attachment, so the page stays where it is
+    await refresh(card, message, false);
+    return;
   }
   if (saved) {
     for (const part of card.querySelectorAll("form, .actions")) part.remove();
@@ -60,6 +72,59 @@ async function save(card, form) {
   showResult(card, message, !saved);
   if (saved) card.querySelector(".result").focus({ preventScroll: true });
 }
+
+// Replaces a card with the server's current version of it.
+async function refresh(card, message, failed) {
+  // A resume can finish while I'm typing in another card, so don't take the focus from there.
+  const focused = document.activeElement;
+  const canFocus = focused === document.body || card.contains(focused);
+  try {
+    const response = await fetch(`/jobs/${card.dataset.job}/card`);
+    if (!response.ok) throw new Error(String(response.status));
+    const fresh = new DOMParser()
+      .parseFromString(await response.text(), "text/html")
+      .querySelector("article");
+    card.replaceWith(fresh);
+    showResult(fresh, message, failed);
+    if (canFocus) fresh.querySelector(".result").focus({ preventScroll: true });
+  } catch {
+    showResult(card, `${message}. Reload the page to continue.`, failed);
+  }
+}
+
+// Shows what the server is doing for a card until its resume is ready or has failed.
+async function watch(card) {
+  for (const form of card.querySelectorAll("form")) form.hidden = true;
+  for (const button of card.querySelectorAll("button")) button.disabled = true;
+  const result = card.querySelector(".result");
+  result.classList.add("working");
+  let misses = 0;
+  for (;;) {
+    let progress = null;
+    try {
+      const response = await fetch(`/jobs/${card.dataset.job}/progress`);
+      if (response.ok) progress = await response.json();
+    } catch {
+      // Counted below: one missed answer isn't worth giving up for.
+    }
+    misses = progress ? 0 : misses + 1;
+    if (misses === 5) {
+      result.classList.remove("working");
+      showResult(card, "Lost contact with the server. Check that `talent-radar web` is running, then reload.", true);
+      return;
+    }
+    if (progress && !progress.active) {
+      await refresh(card, progress.message, progress.failed);
+      return;
+    }
+    if (progress && result.textContent !== `Resume: ${progress.message}…`) {
+      showResult(card, `Resume: ${progress.message}…`, false);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
+
+for (const card of document.querySelectorAll("article[data-generating]")) watch(card);
 
 document.addEventListener("click", (event) => {
   const card = event.target.closest("article");

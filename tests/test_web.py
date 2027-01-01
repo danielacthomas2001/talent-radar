@@ -168,7 +168,7 @@ def test_the_page_only_offers_to_record_things(
     text = client.get(f"/?tab={tab}").text
     actions = {part.split('"')[0] for part in text.split('data-action="')[1:]}
 
-    assert actions <= {"shortlist", "applied", "close"}
+    assert actions <= {"shortlist", "applied", "close", "generate", "approve"}
     assert text.count(' action="') == 1 and 'method="get" action="/"' in text  # the score filter
 
 
