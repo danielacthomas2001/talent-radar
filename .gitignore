@@ -22,6 +22,10 @@ profile/experience_bank.yaml
 profile/base_resume.yaml
 evals/labels.csv
 
+# Downloaded company lists (no license stated by the publisher)
+config/discovery_sources/*
+!config/discovery_sources/.gitkeep
+
 # OS / editor
 .DS_Store
 external_docs/

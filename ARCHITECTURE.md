@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.5, S8.8, S9.3, S14.0 and S14.5. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.5, S8.8, S9.3, S14.0, S14.5 and S16.1. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2027-01-01 (after S14.5). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2027-01-01 (after S16.1). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -21,10 +21,11 @@ Last checked against the code on 2027-01-01 (after S14.5). If a story changes so
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
 | E8 Tailored resume | Schemas, base resume, PDF, tailoring, fact check and one-page fit built (S8.1–S8.5, S8.8) | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `pipeline/factcheck.py`, `pipeline/onepage.py`, `pipeline/drafts.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
 | E14 Web UI | Jobs page built (S14.0), with generating, approving and downloading resumes (S14.5). Editing them is S9.2 | `web/` |
+| E16 Company discovery | Loading candidates built (S16.1). Checking their boards, promoting them and the Companies page are not | `discover/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `tailor`, `mark-applied`, `render-base` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`, `tailor_v1.md`, `verify_v1.md` and `rewrite_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `tailor`, `mark-applied`, `render-base`, `web` and `discover candidates`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`, `tailor_v1.md`, `verify_v1.md` and `rewrite_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
 
 ## Overview
 
@@ -80,6 +81,7 @@ Solid lines are built. Dotted lines are planned.
 | The daily run and what counts as a failed stage | `pipeline/daily.py` |
 | The 8:00 schedule | `scripts/daily_run.sh`, `config/launchd/`, `Makefile` |
 | How the resume PDF looks | `render/templates/resume.html.j2`, `render/fonts/` |
+| How company lists are read and merged | `discover/candidates.py` |
 | How the digest looks | `render/templates/digest.html.j2`, `digest.md.j2` |
 
 ### Shared foundations (E0)
@@ -114,11 +116,12 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 | `applications` | Applications I made myself | Yes, by `mark-applied` |
 | `drafts` | Tailored resumes with their fact-check report | Yes, by `tailor` and the jobs page |
 | `labels` | Eval labels | No (E7) |
+| `discovery_candidates` | Companies that could join the watchlist. Unique on `website_domain` | Yes, by `discover candidates` |
 
 **Conventions**
 - Enum-like columns are `VARCHAR` with a `CHECK` constraint, and mostly `StrEnum`s in Python. Adding a value means changing the enum *and* writing a migration.
 - Timestamps are timezone-aware. Costs are `NUMERIC(12, 6)`.
-- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else, `0004` evidence and decision reasons on `assessments`.
+- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else, `0004` evidence and decision reasons on `assessments`, `0005` discovery candidates.
 
 ### Job status
 
@@ -491,6 +494,18 @@ flowchart LR
 - **`GET /jobs/<id>/card`** returns one card's HTML, which replaces the one on the page when a resume is done or approved.
 - **Approving sends the draft's ID,** so an out-of-date page can't approve a draft I haven't seen.
 - **Testing:** in `tests/test_web_resumes.py` the background thread shares the test's session, so wait for it (`wait()`) before using the session.
+
+## E16: Company discovery (S16.1)
+
+`talent-radar discover candidates` reads `config/discovery_sources/yc.json`, which I download myself, into `discovery_candidates`. It makes no network calls, adds no `runs` row, and never touches `companies` or `jobs`.
+
+- **The whole file is checked first,** so one bad entry stops the command before anything is saved.
+- **Finding the stored row:** the source's own ID, then `website_domain`, then (if either side has no website) `ats_type` + `ats_slug`. The ID matters because closed companies often have no website left in the dump, and because a company can change its website.
+- **Open companies are handled before closed ones,** and a row is used once per run. Otherwise a closed company sharing a website would retire an open one: Uiflow (acquired) is listed under `ycombinator.com`.
+- **`discovered_via` decides who owns the facts.** That source overwrites them, even with null. Any other source only fills empty ones. No source overwrites `status`, `last_probed_at` or a known job board; `notes` only gains a line when a company is retired.
+- **Retired is final:** a company that becomes active again stays `rejected`.
+- **`raw_metadata`** keeps each source's full entry under its name, e.g. `raw_metadata["yc"]["one_liner"]`.
+- **To add a source:** write a loader that returns `CandidateRecord`s, and add it to `DiscoverySource` and `_LOADERS`.
 
 ## Gotchas
 

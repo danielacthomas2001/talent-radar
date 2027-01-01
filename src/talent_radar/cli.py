@@ -10,6 +10,7 @@ import typer
 from talent_radar.config import ConfigError, Settings, get_settings
 from talent_radar.db.models import JobStatus
 from talent_radar.db.session import session_scope
+from talent_radar.discover.candidates import DiscoverySource
 from talent_radar.logging import configure_logging
 from talent_radar.pipeline.ingest import IngestResult, run_ingest
 from talent_radar.sources.http import HttpClient
@@ -27,6 +28,8 @@ profile_app = typer.Typer(help="Experience bank commands.", no_args_is_help=True
 app.add_typer(profile_app, name="profile")
 jobs_app = typer.Typer(help="Browse collected jobs.", no_args_is_help=True)
 app.add_typer(jobs_app, name="jobs")
+discover_app = typer.Typer(help="Find companies for the watchlist.", no_args_is_help=True)
+app.add_typer(discover_app, name="discover")
 
 
 @app.callback()
@@ -316,6 +319,29 @@ def jobs_list(
         Console().print(jobs_table(rows))
     more = ". Use --limit to see more" if total > len(rows) else ""
     typer.echo(f"{len(rows):,} of {total:,} jobs{more}")
+
+
+@discover_app.command("candidates")
+def discover_candidates(
+    source: Annotated[
+        DiscoverySource, typer.Option(help="Which downloaded company list to load.")
+    ] = DiscoverySource.YC,
+) -> None:
+    """Load or refresh possible companies from a file you downloaded. The watchlist is unchanged."""
+    from talent_radar.discover.candidates import (
+        format_candidate_summary,
+        load_source,
+        refresh_candidates,
+    )
+
+    try:
+        records = load_source(source, get_settings())
+    except ConfigError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    with session_scope() as session:
+        result = refresh_candidates(session, source, records)
+    typer.echo(format_candidate_summary(source, result))
 
 
 @app.command()

@@ -120,6 +120,10 @@ class Settings(BaseSettings):
         return self.config_dir / "companies.yaml"
 
     @property
+    def discovery_sources_dir(self) -> Path:
+        return self.config_dir / "discovery_sources"
+
+    @property
     def llm_prices_path(self) -> Path:
         return self.config_dir / "llm_prices.yaml"
 

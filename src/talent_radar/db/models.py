@@ -70,6 +70,14 @@ class PollTier(StrEnum):
     COLD = "cold"
 
 
+class CandidateStatus(StrEnum):
+    NEW = "new"
+    PROBED = "probed"
+    PROMOTED = "promoted"
+    REJECTED = "rejected"
+    UNSUPPORTED_ATS = "unsupported_ats"
+
+
 class FitDecision(StrEnum):
     APPLY = "apply"
     MAYBE = "maybe"
@@ -160,6 +168,48 @@ class Company(Base):
         server_default="hot",
         index=True,
     )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class DiscoveryCandidate(Base):
+    """A company that could join the watchlist. Never polled or scored (S16.1).
+
+    `website_domain` is the host of `website` in lower case without `www.`, and identifies the
+    company. `raw_metadata` holds each source's own entry under that source's name, e.g. `yc`.
+    """
+
+    __tablename__ = "discovery_candidates"
+    __table_args__ = (
+        UniqueConstraint("website_domain"),
+        CheckConstraint(
+            "ats_type IN ({})".format(", ".join(f"'{value}'" for value in get_args(ATSType))),
+            name="ats_type",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    website: Mapped[str | None] = mapped_column(Text)
+    website_domain: Mapped[str | None] = mapped_column(Text)
+    careers_url: Mapped[str | None] = mapped_column(Text)
+    ats_type: Mapped[str | None] = mapped_column(String(32))
+    ats_slug: Mapped[str | None] = mapped_column(Text)
+    discovered_via: Mapped[str] = mapped_column(Text)
+    team_size: Mapped[int | None] = mapped_column(Integer)
+    locations: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
+    is_hiring: Mapped[bool | None] = mapped_column(Boolean)
+    raw_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    status: Mapped[CandidateStatus] = mapped_column(
+        str_enum(CandidateStatus, "status"),
+        default=CandidateStatus.NEW,
+        server_default="new",
+        index=True,
+    )
+    last_probed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

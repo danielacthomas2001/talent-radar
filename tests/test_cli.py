@@ -15,6 +15,7 @@ COMMANDS = [
     "run",
     "shortlist",
     "jobs",
+    "discover",
     "tailor",
     "review",
     "render-base",

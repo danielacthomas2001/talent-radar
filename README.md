@@ -69,6 +69,19 @@ Implemented commands:
 - `uv run talent-radar render-base` — turn `profile/base_resume.yaml` into `output/base_resume.pdf`, and print the page count and the space left. Warns if it runs over one page; it never shrinks or cuts anything to fit.
 - `uv run talent-radar web [--port N] [--no-open]` — open the jobs page in your browser (`http://127.0.0.1:8765`), with tabs for Matches, Shortlisted and Applied. Its buttons do the same as `shortlist` and `mark-applied`, and "Not interested" closes a job for good. **Generate resume** does the same as `tailor` in the background (about $0.16, one at a time); when it's done, the card shows what the checks changed and a preview. **Approve and download** saves the final PDF in `output/resumes/` and downloads it. Nothing is sent. Only this computer can reach it. Ctrl+C stops it.
 
+- `uv run talent-radar discover candidates [--source yc]` — load or refresh possible companies from a file you downloaded (see [Company discovery](#company-discovery)). It doesn't change the watchlist or cost anything.
+
+### Company discovery
+
+Candidates are companies that could join the watchlist. They are stored separately and are never polled or scored. The first source is the Y Combinator directory, from the public [yc-oss](https://github.com/yc-oss/api) dump (about 11 MB):
+
+```sh
+curl -fL https://yc-oss.github.io/api/companies/all.json -o config/discovery_sources/yc.json
+uv run talent-radar discover candidates
+```
+
+The file is git-ignored because its publisher states no license, so don't commit it. To refresh, download it again and rerun the command. That updates each company's facts, keeps your notes and progress, and rejects companies YC no longer lists as active (unless you promoted them). Companies with no website are skipped.
+
 ### Daily run
 
 `make schedule-install` makes launchd run the pipeline every day at 8:00 on a Mac. Run it again if you move the repo or change the plist. `make schedule-uninstall` removes it.

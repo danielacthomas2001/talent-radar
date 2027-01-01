@@ -1,0 +1,8 @@
+[
+  {"id": 9001, "name": "Lanternfish", "slug": "lanternfish", "website": "https://www.Lanternfish.example/", "all_locations": "New York, NY, USA; Remote", "one_liner": "Night shifts for warehouses", "team_size": 12, "isHiring": true, "status": "Active"},
+  {"id": 9002, "name": "Quillmark", "slug": "quillmark", "website": "http://quillmark.example", "all_locations": "", "one_liner": "Contracts in plain words", "team_size": null, "isHiring": false, "status": "Active"},
+  {"id": 9003, "name": "Pebble & Rye", "slug": "pebble-rye", "website": "https://pebblerye.example", "all_locations": "San Francisco, CA, USA", "one_liner": "Bakery forecasting", "team_size": 0, "isHiring": true, "status": "Active"},
+  {"id": 9004, "name": "Siteless", "slug": "siteless", "website": "http://", "all_locations": "Boston, MA, USA", "one_liner": "In stealth", "team_size": 3, "isHiring": true, "status": "Active"},
+  {"id": 9005, "name": "Oldbarn", "slug": "oldbarn", "website": "https://oldbarn.example", "all_locations": "Austin, TX, USA", "one_liner": "Closed years ago", "team_size": 4, "isHiring": false, "status": "Inactive"},
+  {"id": 9006, "name": "Lanternfish Labs", "slug": "lanternfish-labs", "website": "https://lanternfish.example/labs", "all_locations": "New York, NY, USA", "one_liner": "Bought by Lanternfish", "team_size": 2, "isHiring": false, "status": "Acquired"}
+]
