@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 
 from fakes import FakeLLMClient
 from talent_radar.cli import app
-from talent_radar.config import Settings
+from talent_radar.config import ConfigError, Settings
 from talent_radar.db.models import Assessment, Draft, DraftStatus, Job, JobStatus, LlmCall
 from talent_radar.llm.client import BudgetExceeded, LLMOutputError
 from talent_radar.llm.providers import (
@@ -25,6 +25,7 @@ from talent_radar.llm.providers import (
     json_schema_for_anthropic,
 )
 from talent_radar.pipeline import tailor
+from talent_radar.pipeline.factcheck import VerifierReport
 from talent_radar.pipeline.tailor import (
     REPLACED,
     TAILOR_MAX_TOKENS,
@@ -41,6 +42,16 @@ from talent_radar.resume import BaseResume, build_base_resume, load_base_resume
 
 PROFILE_DIR = Path(__file__).resolve().parents[1] / "profile"
 SECRET = "Project Bluebird"
+SUPPORTED = {
+    "results": [{"id": f"s{index}", "issues": [], "supported": True} for index in range(1, 10)]
+}
+
+
+@pytest.fixture
+def fake_llm(fake_llm: FakeLLMClient) -> FakeLLMClient:
+    """Every sentence passes the LLM check unless a test says otherwise."""
+    fake_llm.set_response("verify", SUPPORTED)
+    return fake_llm
 
 
 @pytest.fixture
@@ -194,8 +205,10 @@ def test_draft_is_saved_and_headers_come_from_the_bank(
     assert content.shortlist_note == "I like their API product"
     assert content.assessment_id == assessment.id
     assert (content.model, content.prompt_version) == ("claude-opus-5-6", "tailor_v1")
-    assert job.status == JobStatus.SHORTLISTED  # not verified yet
-    assert steps == ["drafting"]
+    assert draft.verifier_report["model"] == "claude-haiku-5-5"
+    assert job.status == JobStatus.DRAFT_READY
+    assert job.status_reason == "I like their API product"  # still shown on the job
+    assert steps == ["drafting", "checking facts"]
 
 
 @pytest.mark.db
@@ -212,32 +225,91 @@ def test_notes_are_not_on_the_resume(
 
 
 @pytest.mark.db
-def test_terminal_output_shows_sources_and_a_warning(
+def test_terminal_output_shows_sources_and_the_check(
     db_session: Session, settings, bank, base, answer, fake_llm: FakeLLMClient
 ) -> None:
     fake_llm.set_response("tailor", answer)
 
     output = format_draft(tailor_job(db_session, settings, bank, base, add_job(db_session).id))
 
-    assert "NOT FULLY FACT-CHECKED" in output
-    assert "RULE CHECK (4 pass, 0 warn, 0 fail)" in output
+    assert "read it\nagainst its sources" in output
+    assert "FACT CHECK (4 kept, 0 rewritten, 0 replaced, 0 dropped)" in output
     assert "  - Built an API.\n      from northwind.api" in output
     assert output.index("Northwind Labs") < output.index("Harbor Analytics")
     assert "Have you used Kafka?" in output
 
 
 @pytest.mark.db
-def test_rule_check_problems_are_shown_but_do_not_block(
+def test_failed_sentences_are_repaired_and_reported(
     db_session: Session, settings, bank, base, answer, fake_llm: FakeLLMClient
 ) -> None:
     answer["resume"]["experience"][0]["bullets"][0]["text"] = "Led 9 ETL jobs."
+    fixed = {"id": "s3", "text": "Wrote Python ETL jobs.", "source_ids": ["harbor.etl"]}
+    fake_llm.set_response("tailor", [answer, {"rewrites": [fixed]}])
+
+    result = tailor_job(db_session, settings, bank, base, add_job(db_session).id)
+
+    [draft] = drafts(db_session)
+    assert result.content.resume.experience[1].bullets[0].text == "Wrote Python ETL jobs."
+    assert draft.content["resume"] == result.content.resume.model_dump(mode="json")
+    assert VerifierReport.model_validate(draft.verifier_report) == result.report
+    output = format_draft(result)
+    assert "FACT CHECK (3 kept, 1 rewritten, 0 replaced, 0 dropped)" in output
+    assert "REWRITTEN harbor 1: Led 9 ETL jobs." in output
+    assert "why: 9 isn't in the cited facts" in output
+    assert "now: Wrote Python ETL jobs." in output
+
+
+@pytest.mark.db
+def test_nothing_is_saved_when_the_check_fails(
+    db_session: Session, settings, bank, base, answer, fake_llm: FakeLLMClient
+) -> None:
     fake_llm.set_response("tailor", answer)
+    fake_llm.set_response("verify", LLMOutputError("cut off"))
+    job = add_job(db_session)
 
-    output = format_draft(tailor_job(db_session, settings, bank, base, add_job(db_session).id))
+    with pytest.raises(TailorError, match="no draft was saved. cut off"):
+        tailor_job(db_session, settings, bank, base, job.id)
 
-    assert "FAIL harbor 1: 9 isn't in the cited facts" in output
-    assert 'WARN harbor 1: the cited facts don\'t say "led"' in output
-    assert len(drafts(db_session)) == 1
+    assert drafts(db_session) == []
+    assert job.status == JobStatus.SHORTLISTED
+
+
+@pytest.mark.db
+def test_each_stage_uses_its_own_model(
+    db_session: Session, settings, bank, base, answer, stub: StubProvider, caplog
+) -> None:
+    stub.answers = [answer, SUPPORTED]
+
+    result = tailor_job(db_session, settings, bank, base, add_job(db_session).id)
+
+    assert stub.models == ["claude-opus-5-6", "claude-haiku-5-5"]
+    assert result.report.model == "claude-haiku-5-5"
+    assert "the same model" not in caplog.text
+
+
+@pytest.mark.db
+def test_using_one_model_for_both_stages_logs_a_warning(
+    db_session: Session, settings, bank, base, answer, fake_llm: FakeLLMClient, caplog
+) -> None:
+    fake_llm.set_response("tailor", answer)
+    settings.llm_model_verify = settings.llm_model_tailor
+
+    tailor_job(db_session, settings, bank, base, add_job(db_session).id)
+
+    assert "the same model writes and checks the resume" in caplog.text
+
+
+@pytest.mark.db
+def test_an_unsupported_verify_provider_fails_before_paying(
+    db_session: Session, settings, bank, base, fake_llm: FakeLLMClient
+) -> None:
+    settings.llm_verify_provider = "openai"
+
+    with pytest.raises(ConfigError, match="LLM_VERIFY_PROVIDER"):
+        tailor_job(db_session, settings, bank, base, add_job(db_session).id)
+
+    assert fake_llm.calls == []
 
 
 @pytest.mark.db
@@ -298,7 +370,9 @@ def test_bad_ids_are_rejected_before_saving(
 
 @pytest.mark.db
 @pytest.mark.parametrize(
-    "status", [s for s in JobStatus if s != JobStatus.SHORTLISTED], ids=lambda s: s.value
+    "status",
+    [s for s in JobStatus if s not in {JobStatus.SHORTLISTED, JobStatus.DRAFT_READY}],
+    ids=lambda s: s.value,
 )
 def test_only_shortlisted_jobs_can_be_tailored(
     db_session: Session, settings, bank, base, fake_llm: FakeLLMClient, status: JobStatus
@@ -351,7 +425,7 @@ def test_a_new_draft_replaces_the_old_one_only_when_it_works(
     job = add_job(db_session)
 
     first = tailor_job(db_session, settings, bank, base, job.id)
-    with pytest.raises(TailorError, match="no draft was written. cut off"):
+    with pytest.raises(TailorError, match="no draft was saved. cut off"):
         tailor_job(db_session, settings, bank, base, job.id)
     assert [draft.status for draft in drafts(db_session)] == [DraftStatus.DRAFT]
     second = tailor_job(db_session, settings, bank, base, job.id)
@@ -360,6 +434,7 @@ def test_a_new_draft_replaces_the_old_one_only_when_it_works(
     assert (old.id, new.id) == (first.draft_id, second.draft_id)
     assert (old.status, old.rejection_reason) == (DraftStatus.REJECTED, REPLACED)
     assert new.status == DraftStatus.DRAFT
+    assert job.status == JobStatus.DRAFT_READY
 
 
 # --- Prompt ---
@@ -376,7 +451,7 @@ def test_prompt_has_limits_status_and_job_but_no_confidential_names(
 
     tailor_job(db_session, settings, bank, base, job.id)
 
-    [call] = fake_llm.calls
+    call, check = fake_llm.calls
     system, prompt = call["system"], call["prompt"]
     assert "Limits: Works on a team of five. Don't claim to have led it." in system
     assert "Limits: Only four teams use it." in system
@@ -396,6 +471,8 @@ def test_prompt_has_limits_status_and_job_but_no_confidential_names(
     assert bank.never_mention == [SECRET]
     assert "bluebird" not in (system + prompt).lower()
     assert call["prompt_version"] == "tailor_v1"
+    assert (check["stage"], check["prompt_version"]) == ("verify", "verify_v1")
+    assert "bluebird" not in (check["system"] + check["prompt"]).lower()
 
 
 def test_roles_outside_the_base_resume_are_background(
@@ -526,9 +603,11 @@ class StubProvider:
         self.answers = answers
         self.max_tokens = max_tokens
         self.prompts: list[str] = []
+        self.models: list[str] = []
 
     def complete_structured(self, *, model, prompt, schema, system=None):
         self.prompts.append(prompt)
+        self.models.append(model)
         item = self.answers.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -553,13 +632,13 @@ def test_a_wrong_source_is_retried_once_with_the_reason(
 ) -> None:
     bad = copy.deepcopy(answer)
     bad["resume"]["summary"][0]["source_ids"] = ["made.up"]
-    stub.answers = [bad, answer]
+    stub.answers = [bad, answer, SUPPORTED]
 
     result = tailor_job(db_session, settings, bank, base, add_job(db_session).id)
 
     assert "summary sentence 1: unknown fact id: made.up" in stub.prompts[1]
     assert stub.max_tokens == TAILOR_MAX_TOKENS
-    assert result.cost_usd == Decimal("0.012")  # both calls: 2 x (1000 x $4 + 100 x $20) / 1M
+    assert result.cost_usd == Decimal("0.01215")  # 2 x $0.006 on Opus, and $0.00015 on Haiku
 
 
 @pytest.mark.db
@@ -602,7 +681,7 @@ def test_command_prints_the_draft(
 
     assert result.exit_code == 0, result.output
     assert "Built an API." in result.output
-    assert "NOT FULLY FACT-CHECKED" in result.output
+    assert "FACT CHECK (4 kept" in result.output
 
 
 @pytest.mark.db

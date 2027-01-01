@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
 from talent_radar.cli import app
-from talent_radar.db.models import Application, Job, JobStatus
+from talent_radar.db.models import Application, Draft, DraftStatus, DraftType, Job, JobStatus
 from talent_radar.pipeline.tracking import (
     TrackingError,
     add_business_days,
@@ -131,7 +131,6 @@ def test_running_it_again_corrects_only_what_is_given(db_session: Session) -> No
     "status",
     [
         JobStatus.NEW,
-        JobStatus.DRAFT_READY,
         JobStatus.REPLIED,
         JobStatus.FOLLOW_UP_DUE,
         JobStatus.CLOSED,
@@ -145,6 +144,19 @@ def test_other_statuses_are_refused(db_session: Session, status: JobStatus) -> N
 
     assert job.status == status
     assert db_session.scalars(select(Application)).all() == []
+
+
+@pytest.mark.db
+def test_applying_with_my_own_resume_leaves_the_draft_unapproved(db_session: Session) -> None:
+    job = add_job(db_session, status=JobStatus.DRAFT_READY, status_reason="my note")
+    draft = Draft(job_id=job.id, type=DraftType.RESUME, content={})
+    db_session.add(draft)
+
+    record_application(db_session, job.id)
+
+    assert job.status == JobStatus.APPLIED
+    assert saved(db_session).notes == "my note"
+    assert draft.status != DraftStatus.APPROVED
 
 
 @pytest.mark.db

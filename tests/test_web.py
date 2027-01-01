@@ -329,3 +329,26 @@ def test_it_listens_on_this_computer_only_and_reports_a_busy_port() -> None:
         assert listener.family == socket.AF_INET
         with pytest.raises(PortInUse):
             listen(port)
+
+
+def test_a_finished_draft_stays_in_shortlisted(client: TestClient, db_session: Session) -> None:
+    job = add_job(db_session, "one", status=JobStatus.DRAFT_READY, status_reason="my note")
+    other = add_job(db_session, "two", status=JobStatus.SHORTLISTED)
+
+    text = client.get("/?tab=shortlisted").text
+
+    assert set(shown(client, "?tab=shortlisted", job, other)) == {"one", "two"}
+    assert text.count("draft ready") == 1
+    assert "My note: my note" in text
+
+
+def test_changing_the_note_or_closing_works_on_a_finished_draft(
+    client: TestClient, db_session: Session
+) -> None:
+    job = add_job(db_session, "one", status=JobStatus.DRAFT_READY)
+
+    client.post(f"/jobs/{job.id}/shortlist", json={"note": "new"})
+    assert (job.status, job.status_reason) == (JobStatus.DRAFT_READY, "new")
+
+    client.post(f"/jobs/{job.id}/close")
+    assert job.status == JobStatus.CLOSED

@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.4, S9.3 and S14.0. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.5, S9.3 and S14.0. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2027-01-01 (after S8.4). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2027-01-01 (after S8.5). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -19,12 +19,12 @@ Last checked against the code on 2027-01-01 (after S8.4). If a story changes som
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
-| E8 Tailored resume | Schemas, base resume, PDF, tailoring and rule check built (S8.1–S8.4). No LLM check yet, and nothing acts on the rule check | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
+| E8 Tailored resume | Schemas, base resume, PDF, tailoring and fact check built (S8.1–S8.5). Drafts aren't fitted to one page yet | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `pipeline/factcheck.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
 | E14 Web UI | Jobs page built (S14.0). Generating and downloading resumes is S14.5; editing them is S9.2 | `web/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `tailor`, `mark-applied`, `render-base` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md` and `tailor_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `tailor`, `mark-applied`, `render-base` and `web`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`, `tailor_v1.md`, `verify_v1.md` and `rewrite_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
 
 ## Overview
 
@@ -109,10 +109,11 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 | `companies` | The watchlist. Unique on (`ats_type`, `ats_slug`) | Yes, by ingest |
 | `jobs` | One posting from one source. Unique on (`source`, `source_job_id`) | Yes, by ingest |
 | `runs` | One row per pipeline run, with counts and errors | Yes, by ingest, `score`, `digest` and `run` |
-| `llm_calls` | One row per LLM attempt | Yes, by `score` |
+| `llm_calls` | One row per LLM attempt | Yes, by `score` and `tailor` |
 | `assessments` | Evidence, score and decision per scoring. Several rows per job after `--rescore` | Yes, by `score` |
 | `applications` | Applications I made myself | Yes, by `mark-applied` |
-| `drafts`, `labels` | Drafts, eval labels | No (E7 onwards) |
+| `drafts` | Tailored resumes with their fact-check report | Yes, by `tailor` |
+| `labels` | Eval labels | No (E7) |
 
 **Conventions**
 - Enum-like columns are `VARCHAR` with a `CHECK` constraint, and mostly `StrEnum`s in Python. Adding a value means changing the enum *and* writing a migration.
@@ -394,7 +395,7 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - The shortlist note becomes the application's note unless `--note` is given. `status_reason` then holds a summary of the dates, for `jobs list`.
 - Follow-up dates skip weekends but not public holidays. Nothing reminds me yet (E12).
 
-## E8: Resumes (S8.1–S8.4)
+## E8: Resumes (S8.1–S8.5)
 
 ```mermaid
 flowchart LR
@@ -417,14 +418,14 @@ flowchart LR
 
 ### Tailoring (S8.3)
 
-`tailor_job()` drafts a resume for one active `shortlisted` job. `talent-radar tailor` is a thin wrapper, and the jobs page will call the same function (S14.5).
+`tailor_job()` drafts and fact-checks a resume for one active `shortlisted` or `draft_ready` job, then makes it `draft_ready`. `talent-radar tailor` is a thin wrapper, and the jobs page will call the same function (S14.5).
 
 - **Checks before paying:** the job's status, details missing from the bank, and `never_mention` names in anything the prompt would contain except the posting. That last error names the place, never the name. Lines of an old assessment that contain one are left out of the prompt.
 - **The model must show the base resume's roles,** and code puts them in the base order. It picks the bullets, projects and skills. Other roles and education can only support summary sentences.
 - **IDs are checked inside the schema** (`_checked_answer()`), so the client's one retry covers unknown facts and facts from the wrong entry, and tells the model what was wrong. Unknown skills are dropped with a warning instead.
 - **`drafts.content` is a `DraftContent`:** the `TailoredResume`, `TailorNotes`, a copy of the shortlist note, the assessment used, the model and the prompt version.
-- **Commits:** it commits before the call, after it (so a failed call still counts towards the budget) and with the draft. The job is locked and its status checked again before saving, because the call can take a minute.
-- **The rule check is only shown,** so the job stays `shortlisted`. The digest lists drafts only for `draft_ready` jobs.
+- **Commits:** it commits before and after every call (so a failed call still counts towards the budget) and with the draft. The job is locked and its status checked again before saving, because the call can take a minute.
+- **Nothing is saved unless the draft was checked.** If a call fails, the job and any earlier draft stay as they were. The digest lists drafts only for `draft_ready` jobs.
 - **A new draft** marks the job's earlier unapproved one `rejected`, with "replaced by a newer draft".
 
 ### Rule check (S8.4)
@@ -438,14 +439,29 @@ flowchart LR
 - **What it misses:** a real number attached to the wrong result, subtle overstatement, and an unknown tool that is lowercase or starts the sentence.
 - **If you change a rule,** run it on the real facts too: every fact should pass when it cites itself.
 
+### Fact check and repair (S8.5)
+
+`fact_check()` in `pipeline/factcheck.py` takes a resume and returns one with only supported sentences, plus the `VerifierReport` saved in `drafts.verifier_report`.
+
+1. **Check** every sentence with the rules and, in one call, the `verify` model. It sees each sentence's cited facts, their limits and status, and the rules' findings.
+2. **Rewrite** every flagged sentence in one call to the `tailor` model. The prompt holds only those sentences and their facts, so it's cheap. Rewrites are checked again.
+3. **Replace** what still fails with the unused base sentence that shares most of its facts, checked too. It's skipped when other sentences already cover those facts.
+4. **Drop** the rest. A role always keeps a bullet (a fact word for word, if need be), an empty project is removed, and a resume with no summary raises `NoSummaryLeft`.
+
+- **No answer is never a pass.** The schema needs a result for every sentence, and a failed check call means no draft. A failed rewrite call only skips step 2.
+- **Warnings** get one rewrite, but the sentence survives if that doesn't help, and is listed as worth another look.
+- **The report numbers sentences as in the original draft,** so they can differ from the final resume.
+- **Testing:** `tests/test_factcheck.py` scripts the LLM by words in the sentence. Elsewhere, set a `verify` answer with IDs `s1`, `s2` and so on.
+
 ## E14: Jobs page (S14.0)
 
 `talent-radar web` serves one page on `127.0.0.1` until Ctrl+C. `create_app(port, scope)` builds the app; tests pass their own session scope.
 
 - **The buttons call `pipeline/tracking.py`,** like the CLI. A `TrackingError` becomes a 409 whose `message` is shown on that job's card, and the session rolls back.
 - **Matches** has live `scored` jobs without `skip`, in the digest's order (both use `match_order()` from `digest.py`, as does Shortlisted). Jobs already sent in a digest are included.
-- **Shortlisted and Applied** include postings that left the board. They show only those exact statuses, so later stories must decide where `draft_ready`, `approved`, `replied` and `follow_up_due` jobs appear.
-- **Not interested** (`close_job()`) moves a `scored` or `shortlisted` job to `closed`, which is terminal. It refuses other statuses, so an out-of-date page can't close an application.
+- **Shortlisted and Applied** include postings that left the board. Shortlisted also has `draft_ready` jobs, marked "draft ready". S14.5 must add `approved`, and E12 `replied` and `follow_up_due`.
+- **A `draft_ready` job works like a shortlisted one:** its note can be changed, and it can be closed or marked applied. Applying goes through `shortlisted`, so an unused draft is never recorded as approved.
+- **Not interested** (`close_job()`) moves a `scored`, `shortlisted` or `draft_ready` job to `closed`, which is terminal. It refuses other statuses, so an out-of-date page can't close an application.
 - **An untouched date isn't sent.** Otherwise an out-of-date page could replace the date of an application already recorded.
 - **Other sites are kept out:** the `Host` must be ours (against DNS rebinding), and any request that changes something needs our own `Origin`. A missing `Origin` is refused, so `curl` needs the header too. The Content-Security-Policy blocks inline scripts and styles, so keep them in `web/static/`.
 - FastAPI's docs pages are turned off. S14.5 may need them.

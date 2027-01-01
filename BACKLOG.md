@@ -14,7 +14,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 1. Track | S6.3 → S9.3 | 2 | Shortlist jobs and record applications | Done |
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
-| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1–S8.4 done; **S8.5 next** |
+| 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 → S8.9 → S8.10 | 22 | Generate and download a fact-checked resume from the jobs page, compared with my chat resumes | S8.1–S8.5 done; **S8.8 next** |
 | 5. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
 | 6. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
 | 7. Find more | E16 → S12.1 → S12.2 → E4 | 22 | More companies, alert emails, Hacker News | |
@@ -712,8 +712,8 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Scope**
 - `prompts/verify_v1.md`: for each summary sentence and bullet with its cited facts, return `supported: bool` and `issues` (added scope, ownership, seniority, timing, frequency, interaction type). It also sees the facts' `note` and `status`, and checks that joining several facts doesn't create a new claim ("X, which caused Y" when the facts only say X and Y).
 - Uses the `verify` stage model (`LLM_MODEL_VERIFY`, optionally on `LLM_VERIFY_PROVIDER`). Log a warning if it's the same model as `tailor`.
-- Flow: rule check → LLM check → failing sentences regenerated once (with the issues fed back) → still failing → the base resume's wording for the same facts, if it isn't already used and passes both checks → otherwise dropped.
-- A role left with no bullets is left out. If no summary sentence survives, the draft fails with a clear message and the job stays `shortlisted`.
+- Flow: rule check → LLM check → failing sentences regenerated once (with the issues fed back) → still failing → the unused base resume sentence that shares most of its facts, if it passes both checks → otherwise dropped. A sentence with only warnings also gets one rewrite, but is kept if that doesn't help.
+- A role always keeps a bullet: any unused base bullet, or else one of its facts word for word. A project left with no bullets is removed. If no summary sentence survives, the draft fails with a clear message and the job stays `shortlisted`.
 - Store the full `verifier_report` on the draft; move the job to `draft_ready`.
 **Acceptance criteria**
 - [ ] FakeLLM tests for pass, repair-then-pass, repair-then-base-wording and repair-then-drop, including a failing summary sentence
@@ -975,8 +975,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - When it's done, the card shows what was replaced, dropped or flagged, the page count, and a preview of the PDF marked as not yet approved.
 - **Approve and download** marks the draft and job `approved`, saves the PDF to `output/<company>_<title>.pdf` and downloads it. An approved resume can be downloaded again.
 - **Generate again** returns the job to `shortlisted`, marks the old draft `rejected` (replaced) and starts a new one.
-- Shortlisted also shows `draft_ready` and `approved` jobs, with their state.
-- **Mark applied** on a `draft_ready` job means I used my own resume, so it goes through `shortlisted`, not `approved`.
+- Shortlisted also shows `approved` jobs, with their state. (`draft_ready` jobs, and **Mark applied** on them, were done in S8.5.)
 - Clear messages when the daily budget is used up (scoring shares it), the posting has closed, or drafting failed.
 **Acceptance criteria**
 - [ ] FakeLLM endpoint tests: generate, progress, approve and download, generate again

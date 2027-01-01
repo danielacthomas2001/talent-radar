@@ -1,8 +1,8 @@
 """Write a tailored resume for a shortlisted job (S8.3).
 
 The LLM returns sentences with their sources, entry IDs and skill IDs. Code checks the IDs and
-takes everything else on the page from the experience bank. The rule check (S8.4) is only shown, so
-the job stays `shortlisted` until the draft is fully verified (S8.5).
+takes everything else on the page from the experience bank. Every sentence is then fact-checked
+(`factcheck.py`), and only then does the job become `draft_ready`.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
@@ -19,13 +20,20 @@ from sqlalchemy.orm import Session
 
 from talent_radar.config import ConfigError, Settings
 from talent_radar.db.models import Assessment, Draft, DraftStatus, DraftType, Job, JobStatus
+from talent_radar.db.repository import transition_status
 from talent_radar.llm.call_log import CallRecord, DbCallLogger
-from talent_radar.llm.client import BudgetExceeded, LLMOutputError, build_llm_client
+from talent_radar.llm.client import BudgetExceeded, LLMOutputError, build_llm_client, stage_model
 from talent_radar.llm.prompts import LoadedPrompt, PromptError, load_prompt
 from talent_radar.pipeline.assess import JOB_MARKER
+from talent_radar.pipeline.factcheck import (
+    NoSummaryLeft,
+    VerifierReport,
+    describe_entry,
+    fact_check,
+    format_report,
+)
 from talent_radar.pipeline.fit import JobEvidence
 from talent_radar.pipeline.tracking import TrackingError, _find_job
-from talent_radar.pipeline.verify import RuleReport, Verdict, check_resume
 from talent_radar.profile import Education, Experience, ExperienceBank, Fact, Project
 from talent_radar.resume import (
     AssembledResume,
@@ -100,7 +108,7 @@ class TailorResult:
     job_label: str
     content: DraftContent
     assembled: AssembledResume
-    rule_report: RuleReport  # shown, but nothing acts on it until S8.5
+    report: VerifierReport
     cost_usd: Decimal
 
 
@@ -129,14 +137,15 @@ def tailor_job(
     *,
     on_progress: Callable[[str], None] | None = None,
 ) -> TailorResult:
-    """Draft a resume for `job_id` and save it. Commits, so that money spent is always recorded.
+    """Draft and fact-check a resume for `job_id`, save it and make the job `draft_ready`.
 
-    An earlier unapproved draft for the job is kept but marked replaced. Raises `TailorError`,
-    leaving the job and its earlier draft unchanged, when no usable draft was written.
+    Commits after every LLM call, so that money spent is always recorded. An earlier unapproved
+    draft for the job is kept but marked replaced. Raises `TailorError`, leaving the job and its
+    earlier draft unchanged, when no checked draft came out of it.
     """
     report = on_progress or (lambda _step: None)
     job, label = _find_job(session, job_id)
-    _require_shortlisted(job, label)
+    _require_tailorable(job, label)
     if not job.is_active:
         raise TailorError(f"{label}: this posting is no longer on the company's board")
     note = job.status_reason
@@ -153,40 +162,53 @@ def tailor_job(
     assessment = session.scalars(
         select(Assessment).where(Assessment.job_id == job.id).order_by(Assessment.id.desc())
     ).first()
-    model = settings.model_for_stage("tailor")
+    # Both are needed, so find a bad setting before paying for a draft.
+    model, verify_model = stage_model(settings, "tailor"), stage_model(settings, "verify")
+    if model == verify_model:
+        logger.warning(
+            "the same model writes and checks the resume, so it may miss its own mistakes",
+            extra={"model": model},
+        )
     calls = _CallLogger(session)
     client = build_llm_client(settings, calls, max_tokens=TAILOR_MAX_TOKENS)
     role_ids = [entry.entry_id for entry in base.experience]
     dropped: list[str] = []
 
+    def ask(text: str, schema: type[Any], **options: Any) -> Any:
+        session.commit()  # don't hold a transaction open while the model writes
+        try:
+            return client.complete_structured(text, schema, job_id=job_id, **options)
+        finally:
+            session.commit()
+
+    job_prompt = render_job(prompt, bank, job, assessment, note)
     report("drafting")
-    session.commit()  # don't hold a transaction open while the model writes
     try:
-        answer = client.complete_structured(
-            render_job(prompt, bank, job, assessment, note),
+        answer = ask(
+            job_prompt,
             _checked_answer(bank, role_ids, dropped),
             stage="tailor",
             system=prompt.system,
             prompt_version=prompt.version,
-            job_id=job.id,
         )
-    except (BudgetExceeded, LLMOutputError) as error:
-        raise TailorError(f"{label}: no draft was written. {error}") from error
+        resume, verifier_report = fact_check(
+            bank, base_resume, answer.resume, ask, model=verify_model, on_progress=report
+        )
+    except (BudgetExceeded, LLMOutputError, NoSummaryLeft) as error:
+        raise TailorError(f"{label}: no draft was saved. {error}") from error
     except (ConfigError, SQLAlchemyError):
         raise
     except Exception as error:
         reason = (calls.records[-1].error if calls.records else None) or type(error).__name__
         raise TailorError(f"{label}: the AI call failed. {reason}") from error
-    finally:
-        session.commit()
 
     if dropped:
         logger.warning("unknown skills dropped", extra={"job_id": job.id, "skill_ids": dropped})
     # The job may have been closed or marked applied while the model was writing.
     session.refresh(job, with_for_update=True)
-    _require_shortlisted(job, label)
+    _require_tailorable(job, label)
     content = DraftContent(
-        resume=answer.resume,
+        resume=resume,
         notes=answer.notes,
         shortlist_note=note,
         dropped_skill_ids=dropped,
@@ -203,21 +225,30 @@ def tailor_job(
     ):
         old.status = DraftStatus.REJECTED
         old.rejection_reason = REPLACED
-    draft = Draft(job_id=job.id, type=DraftType.RESUME, content=content.model_dump(mode="json"))
+    draft = Draft(
+        job_id=job.id,
+        type=DraftType.RESUME,
+        content=content.model_dump(mode="json"),
+        verifier_report=verifier_report.model_dump(mode="json"),
+    )
     session.add(draft)
+    if job.status == JobStatus.SHORTLISTED:
+        # Passing the note on keeps it visible on the job.
+        transition_status(job, JobStatus.DRAFT_READY, reason=job.status_reason)
     session.commit()
     return TailorResult(
         draft_id=draft.id,
         job_label=label,
         content=content,
-        assembled=assemble_resume(bank, answer.resume),
-        rule_report=check_resume(bank, answer.resume),
+        assembled=assemble_resume(bank, resume),
+        report=verifier_report,
         cost_usd=calls.cost,
     )
 
 
-def _require_shortlisted(job: Job, label: str) -> None:
-    if job.status != JobStatus.SHORTLISTED:
+def _require_tailorable(job: Job, label: str) -> None:
+    """A `draft_ready` job can be tailored again, which replaces its draft."""
+    if job.status not in {JobStatus.SHORTLISTED, JobStatus.DRAFT_READY}:
         hint = ". Shortlist it first" if job.status == JobStatus.SCORED else ""
         raise TailorError(
             f"{label}: only shortlisted jobs can be tailored, and its status is "
@@ -290,7 +321,8 @@ def build_tailor_prompt(
         facts.setdefault(fact.parent_id, []).append(fact)
 
     def describe(entries: Iterable[Experience | Project | Education]) -> str:
-        return "\n\n".join(_describe(item, facts.get(item.id, [])) for item in entries) or "None."
+        described = [describe_entry(item, facts.get(item.id, [])) for item in entries]
+        return "\n\n".join(described) or "None."
 
     entries = base_resume.experience + base_resume.projects
     system = replace(loaded, text=shared).render(
@@ -322,26 +354,6 @@ def render_job(
         assessment=_format_assessment(bank, assessment),
         note=note or "None.",
     )
-
-
-def _describe(item: Experience | Project | Education, facts: list[Fact]) -> str:
-    if isinstance(item, Experience):
-        heading = f"{item.title}, {item.company} ({item.dates})"
-    elif isinstance(item, Project):
-        heading = f"{item.name} ({item.kind.value} project, {item.dates or 'no dates'})"
-    else:
-        heading = f"{item.degree}, {item.school} ({item.dates})"
-    if isinstance(item, Project) and item.status is not None:
-        heading += f" [{item.status.value}]"
-    lines = [f"### {item.id}: {heading}"]
-    if not isinstance(item, Education) and item.note:
-        lines.append(f"Limits: {item.note}")
-    for fact in facts:
-        status = f" [{fact.status.value}]" if fact.status is not None else ""
-        lines.append(f"- {fact.id} {fact.text}{status}")
-        if fact.note:
-            lines.append(f"  Limits: {fact.note}")
-    return "\n".join(lines)
 
 
 def _format_base(resume: TailoredResume) -> str:
@@ -385,7 +397,7 @@ def confidential_places(bank: ExperienceBank, base: BaseResume, note: str | None
     """
     texts: list[tuple[str, str | None]] = [("the shortlist note", note)]
     for item in [*bank.experience, *bank.projects, *bank.education]:
-        texts.append((item.id, _describe(item, [])))
+        texts.append((item.id, describe_entry(item, [])))
     for fact in bank.all_facts():
         texts.append((fact.id, f"{fact.id}\n{fact.text}\n{fact.note or ''}"))
     texts += [(skill.id, f"{skill.id}\n{skill.name}") for skill in bank.skills]
@@ -409,7 +421,8 @@ def format_draft(result: TailorResult) -> str:
     resume, page, notes = result.content.resume, result.assembled, result.content.notes
     lines = [
         result.job_label,
-        f"Draft {result.draft_id} saved. NOT FULLY FACT-CHECKED: don't send it.",
+        f"Draft {result.draft_id} saved and fact-checked. The checks can miss things, so read it",
+        "against its sources before using it. It isn't fitted to one page yet.",
     ]
 
     def add(item: SourcedText) -> None:
@@ -434,7 +447,7 @@ def format_draft(result: TailorResult) -> str:
     lines += ["", "SKILLS"]
     lines += [f"  {group.name}: {', '.join(group.skills)}" for group in page.skills]
 
-    lines += ["", *_format_rule_report(result.rule_report)]
+    lines += ["", *format_report(result.report)]
     lines += ["", "NOTES FOR YOU (not on the resume)", f"  Angle: {notes.angle}"]
     for title, items in [
         ("Worth a second look", notes.stretches),
@@ -444,15 +457,6 @@ def format_draft(result: TailorResult) -> str:
         if items:
             lines.append(f"  {title}:")
             lines += [f"  - {item}" for item in items]
-    lines += ["", f"Cost: ${result.cost_usd:.4f} ({result.content.model})"]
+    models = f"{result.content.model}, checked by {result.report.model}"
+    lines += ["", f"Cost: ${result.cost_usd:.4f} ({models})"]
     return "\n".join(lines)
-
-
-def _format_rule_report(report: RuleReport) -> list[str]:
-    counts = ", ".join(f"{report.count(verdict)} {verdict.value}" for verdict in Verdict)
-    lines = [f"RULE CHECK ({counts})"]
-    for sentence in report.sentences:
-        for finding in sentence.findings:
-            place = f"{sentence.where} {sentence.number}"
-            lines.append(f"  {finding.verdict.value.upper()} {place}: {finding.reason}")
-    return lines

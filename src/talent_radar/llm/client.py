@@ -236,17 +236,7 @@ class LLMClient:
             return result.text
 
     def _model_for(self, stage: Stage) -> str:
-        """The stage's model. Fails if the stage needs a provider this client can't use."""
-        settings = self._settings
-        if stage == "verify" and (
-            settings.llm_verify_provider not in (None, settings.llm_provider)
-            or settings.llm_verify_api_key is not None
-        ):
-            raise ConfigError(
-                "LLM_VERIFY_PROVIDER / LLM_VERIFY_API_KEY are not supported yet. Unset them "
-                "to run the verify stage on LLM_PROVIDER; LLM_MODEL_VERIFY chooses its model."
-            )
-        return settings.model_for_stage(stage)
+        return stage_model(self._settings, stage)
 
     @contextmanager
     def _reserve_budget(
@@ -337,6 +327,19 @@ class LLMClient:
         if self._api_key:
             return text.replace(self._api_key, "[redacted]")
         return text
+
+
+def stage_model(settings: Settings, stage: Stage) -> str:
+    """The stage's model. Fails if the stage needs a provider the client can't use."""
+    if stage == "verify" and (
+        settings.llm_verify_provider not in (None, settings.llm_provider)
+        or settings.llm_verify_api_key is not None
+    ):
+        raise ConfigError(
+            "LLM_VERIFY_PROVIDER / LLM_VERIFY_API_KEY are not supported yet. Unset them "
+            "to run the verify stage on LLM_PROVIDER; LLM_MODEL_VERIFY chooses its model."
+        )
+    return settings.model_for_stage(stage)
 
 
 def _require_complete(incomplete_reason: str | None, stage: Stage) -> None:

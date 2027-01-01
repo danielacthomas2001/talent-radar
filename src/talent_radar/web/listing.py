@@ -13,6 +13,7 @@ from talent_radar.db.models import Application, Assessment, FitDecision, Job, Jo
 from talent_radar.db.repository import latest_assessment_ids
 from talent_radar.pipeline.assess import _all_locations
 from talent_radar.pipeline.digest import _WEB_URL, _first_sentence, match_order
+from talent_radar.pipeline.tracking import PICKED_STATUSES
 
 
 class Tab(StrEnum):
@@ -22,9 +23,9 @@ class Tab(StrEnum):
 
 
 _STATUS = {
-    Tab.MATCHES: JobStatus.SCORED,
-    Tab.SHORTLISTED: JobStatus.SHORTLISTED,
-    Tab.APPLIED: JobStatus.APPLIED,
+    Tab.MATCHES: (JobStatus.SCORED,),
+    Tab.SHORTLISTED: PICKED_STATUSES,
+    Tab.APPLIED: (JobStatus.APPLIED,),
 }
 
 
@@ -41,6 +42,7 @@ class JobCard:
     locations: list[str]
     posted: datetime | None
     on_board: bool
+    draft_ready: bool
     status_note: str | None  # the shortlist note, or a summary of the application
     contact: str | None
     application_note: str | None
@@ -68,7 +70,7 @@ def list_tab(
         .outerjoin(
             Application, (Application.job_id == Job.id) & Application.id.in_(latest_applications)
         )
-        .where(Job.status == _STATUS[tab])
+        .where(Job.status.in_(_STATUS[tab]))
     )
     if tab == Tab.MATCHES:
         query = query.where(Job.is_active.is_(True), Assessment.decision != FitDecision.SKIP)
@@ -99,6 +101,7 @@ def _card(
         locations=_all_locations(session, job),
         posted=job.posted_at.astimezone() if job.posted_at else None,
         on_board=job.is_active,
+        draft_ready=job.status == JobStatus.DRAFT_READY,
         status_note=job.status_reason,
         contact=application.contact_name if application else None,
         application_note=application.notes if application else None,

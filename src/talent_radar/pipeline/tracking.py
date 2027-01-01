@@ -23,7 +23,10 @@ FOLLOW_UP_BUSINESS_DAYS = 5
 DEFAULT_CHANNEL = "company site"
 
 # What `jobs list` shows unless a status is given.
-DEFAULT_STATUSES = (JobStatus.SCORED, JobStatus.SHORTLISTED)
+DEFAULT_STATUSES = (JobStatus.SCORED, JobStatus.SHORTLISTED, JobStatus.DRAFT_READY)
+
+# Jobs I want to apply to. A finished draft doesn't change what I can do with the job.
+PICKED_STATUSES = (JobStatus.SHORTLISTED, JobStatus.DRAFT_READY)
 
 NOT_INTERESTED = "not interested"
 
@@ -47,7 +50,7 @@ def shortlist_job(session: Session, job_id: int, note: str | None = None) -> str
     """
     job, label = _find_job(session, job_id)
 
-    if job.status == JobStatus.SHORTLISTED:
+    if job.status in PICKED_STATUSES:
         if note is None:
             return f"{label} is already shortlisted"
         job.status_reason = note
@@ -101,12 +104,13 @@ def record_application(
             return f"{label} is already marked applied\n  {job.status_reason}"
         outcome = "application updated"
     else:
-        shortlist_note = job.status_reason if job.status == JobStatus.SHORTLISTED else None
+        shortlist_note = job.status_reason if job.status in PICKED_STATUSES else None
         if job.status == JobStatus.DUPLICATE and job.canonical_job_id is not None:
             raise TrackingError(
                 f"{label} is a copy of #{job.canonical_job_id}. Mark that one applied instead"
             )
-        if job.status in {JobStatus.SCORED, JobStatus.FILTERED_OUT}:
+        # From `draft_ready` it means I used my own resume, so the draft isn't marked approved.
+        if job.status in {JobStatus.SCORED, JobStatus.FILTERED_OUT, JobStatus.DRAFT_READY}:
             transition_status(job, JobStatus.SHORTLISTED)
         # `follow_up_due` may also become `applied`, but that means I followed up (E12).
         if job.status not in {JobStatus.SHORTLISTED, JobStatus.APPROVED}:
@@ -147,7 +151,7 @@ def close_job(session: Session, job_id: int) -> str:
     job, label = _find_job(session, job_id)
     if job.status == JobStatus.CLOSED:
         return f"{label} is already closed"
-    if job.status not in {JobStatus.SCORED, JobStatus.SHORTLISTED}:
+    if job.status not in {JobStatus.SCORED, *PICKED_STATUSES}:
         raise TrackingError(f"{label} can't be closed because its status is {job.status.value}")
     transition_status(job, JobStatus.CLOSED, reason=NOT_INTERESTED)
     session.flush()
@@ -172,8 +176,8 @@ def list_jobs(
 ) -> tuple[list[JobRow], int]:
     """The best matching jobs, and how many matched in total.
 
-    Without `status`: live scored and shortlisted jobs, leaving out `skip`. With it: every job
-    in that status.
+    Without `status`: live scored, shortlisted and draft-ready jobs, leaving out `skip`.
+    With it: every job in that status.
     """
     query = select(Job, Assessment.fit_score, Assessment.decision).outerjoin(
         Assessment, (Assessment.job_id == Job.id) & Assessment.id.in_(latest_assessment_ids())

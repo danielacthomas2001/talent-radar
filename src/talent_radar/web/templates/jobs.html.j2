@@ -34,7 +34,7 @@
 {% for job in jobs %}
 <article id="job-{{ job.job_id }}" data-job="{{ job.job_id }}">
 <h2>{% if job.link %}<a href="{{ job.link }}" target="_blank" rel="noopener noreferrer">{{ job.title }}</a>{% else %}{{ job.title }}{% endif %}</h2>
-<p class="company">{{ job.company }}{% if not job.on_board %} <span class="tag">off board</span>{% endif %}</p>
+<p class="company">{{ job.company }}{% if not job.on_board %} <span class="tag">off board</span>{% endif %}{% if job.draft_ready %} <span class="tag">draft ready</span>{% endif %}</p>
 <p class="muted">
 {% if job.decision %}<span class="tag {{ job.decision }}">{{ job.score }} {{ job.decision }}</span>{% else %}<span class="tag">not scored</span>{% endif %}
 
