@@ -1,8 +1,8 @@
 """Write a tailored resume for a shortlisted job (S8.3).
 
 The LLM returns sentences with their sources, entry IDs and skill IDs. Code checks the IDs and
-takes everything else on the page from the experience bank. Whether the wording is true is not
-checked here, so the job stays `shortlisted` until the draft is verified (S8.5).
+takes everything else on the page from the experience bank. The rule check (S8.4) is only shown, so
+the job stays `shortlisted` until the draft is fully verified (S8.5).
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from talent_radar.llm.prompts import LoadedPrompt, PromptError, load_prompt
 from talent_radar.pipeline.assess import JOB_MARKER
 from talent_radar.pipeline.fit import JobEvidence
 from talent_radar.pipeline.tracking import TrackingError, _find_job
+from talent_radar.pipeline.verify import RuleReport, Verdict, check_resume
 from talent_radar.profile import Education, Experience, ExperienceBank, Fact, Project
 from talent_radar.resume import (
     AssembledResume,
@@ -99,6 +100,7 @@ class TailorResult:
     job_label: str
     content: DraftContent
     assembled: AssembledResume
+    rule_report: RuleReport  # shown, but nothing acts on it until S8.5
     cost_usd: Decimal
 
 
@@ -209,6 +211,7 @@ def tailor_job(
         job_label=label,
         content=content,
         assembled=assemble_resume(bank, answer.resume),
+        rule_report=check_resume(bank, answer.resume),
         cost_usd=calls.cost,
     )
 
@@ -404,7 +407,10 @@ def confidential_places(bank: ExperienceBank, base: BaseResume, note: str | None
 def format_draft(result: TailorResult) -> str:
     """The draft with the facts behind each sentence, then the model's notes."""
     resume, page, notes = result.content.resume, result.assembled, result.content.notes
-    lines = [result.job_label, f"Draft {result.draft_id} saved. NOT FACT-CHECKED: don't send it."]
+    lines = [
+        result.job_label,
+        f"Draft {result.draft_id} saved. NOT FULLY FACT-CHECKED: don't send it.",
+    ]
 
     def add(item: SourcedText) -> None:
         lines.append(f"  - {item.text}")
@@ -428,6 +434,7 @@ def format_draft(result: TailorResult) -> str:
     lines += ["", "SKILLS"]
     lines += [f"  {group.name}: {', '.join(group.skills)}" for group in page.skills]
 
+    lines += ["", *_format_rule_report(result.rule_report)]
     lines += ["", "NOTES FOR YOU (not on the resume)", f"  Angle: {notes.angle}"]
     for title, items in [
         ("Worth a second look", notes.stretches),
@@ -439,3 +446,13 @@ def format_draft(result: TailorResult) -> str:
             lines += [f"  - {item}" for item in items]
     lines += ["", f"Cost: ${result.cost_usd:.4f} ({result.content.model})"]
     return "\n".join(lines)
+
+
+def _format_rule_report(report: RuleReport) -> list[str]:
+    counts = ", ".join(f"{report.count(verdict)} {verdict.value}" for verdict in Verdict)
+    lines = [f"RULE CHECK ({counts})"]
+    for sentence in report.sentences:
+        for finding in sentence.findings:
+            place = f"{sentence.where} {sentence.number}"
+            lines.append(f"  {finding.verdict.value.upper()} {place}: {finding.reason}")
+    return lines

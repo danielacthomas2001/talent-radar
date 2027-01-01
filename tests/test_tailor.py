@@ -219,10 +219,25 @@ def test_terminal_output_shows_sources_and_a_warning(
 
     output = format_draft(tailor_job(db_session, settings, bank, base, add_job(db_session).id))
 
-    assert "NOT FACT-CHECKED" in output
+    assert "NOT FULLY FACT-CHECKED" in output
+    assert "RULE CHECK (4 pass, 0 warn, 0 fail)" in output
     assert "  - Built an API.\n      from northwind.api" in output
     assert output.index("Northwind Labs") < output.index("Harbor Analytics")
     assert "Have you used Kafka?" in output
+
+
+@pytest.mark.db
+def test_rule_check_problems_are_shown_but_do_not_block(
+    db_session: Session, settings, bank, base, answer, fake_llm: FakeLLMClient
+) -> None:
+    answer["resume"]["experience"][0]["bullets"][0]["text"] = "Led 9 ETL jobs."
+    fake_llm.set_response("tailor", answer)
+
+    output = format_draft(tailor_job(db_session, settings, bank, base, add_job(db_session).id))
+
+    assert "FAIL harbor 1: 9 isn't in the cited facts" in output
+    assert 'WARN harbor 1: the cited facts don\'t say "led"' in output
+    assert len(drafts(db_session)) == 1
 
 
 @pytest.mark.db
@@ -587,7 +602,7 @@ def test_command_prints_the_draft(
 
     assert result.exit_code == 0, result.output
     assert "Built an API." in result.output
-    assert "NOT FACT-CHECKED" in result.output
+    assert "NOT FULLY FACT-CHECKED" in result.output
 
 
 @pytest.mark.db

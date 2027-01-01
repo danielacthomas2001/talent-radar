@@ -322,7 +322,7 @@ def jobs_list(
 def tailor(
     job_id: Annotated[int, typer.Argument(help="A shortlisted job.", min=1, max=MAX_ID)],
 ) -> None:
-    """Draft a tailored resume for a shortlisted job. Costs money; not fact-checked yet."""
+    """Draft a tailored resume for a shortlisted job. Costs money; not fully fact-checked yet."""
     from talent_radar.pipeline.tailor import format_draft, tailor_job
     from talent_radar.pipeline.tracking import TrackingError
     from talent_radar.profile import load_profile

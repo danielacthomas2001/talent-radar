@@ -200,9 +200,16 @@ class BannedTerm(BaseModel):
 
     def found_in(self, text: str) -> bool:
         """Whether `text` contains the term as whole words, across line breaks too."""
-        words = r"\s+".join(re.escape(word) for word in self.term.split())
         flags = 0 if self.case_sensitive else re.IGNORECASE
-        return re.search(rf"(?<!\w){words}(?!\w)", text, flags) is not None
+        return re.search(self._pattern(), text, flags) is not None
+
+    def removed_from(self, text: str) -> str:
+        """`text` without the term, in any capitalization."""
+        return re.sub(self._pattern(), " ", text, flags=re.IGNORECASE)
+
+    def _pattern(self) -> str:
+        words = r"\s+".join(re.escape(word) for word in self.term.split())
+        return rf"(?<!\w){words}(?!\w)"
 
 
 class ExperienceBank(BaseModel):

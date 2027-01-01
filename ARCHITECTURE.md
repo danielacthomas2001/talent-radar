@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.3, S9.3 and S14.0. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.4, S9.3 and S14.0. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2026-12-31 (after S8.3). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2027-01-01 (after S8.4). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -19,7 +19,7 @@ Last checked against the code on 2026-12-31 (after S8.3). If a story changes som
 | E4 Hacker News | **Not started**; see [E4](#e4-hacker-news-not-built) for the plan and open questions | – |
 | E5 Profile, filters & scoring | Built | `profile.py`, `pipeline/filters.py`, `pipeline/assess.py`, `pipeline/fit.py` |
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
-| E8 Tailored resume | Schemas, base resume, PDF and tailoring built (S8.1–S8.3). No verifier yet, so drafts are not fact-checked | `resume.py`, `pipeline/tailor.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
+| E8 Tailored resume | Schemas, base resume, PDF, tailoring and rule check built (S8.1–S8.4). No LLM check yet, and nothing acts on the rule check | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
 | E14 Web UI | Jobs page built (S14.0). Generating and downloading resumes is S14.5; editing them is S9.2 | `web/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
@@ -290,7 +290,7 @@ A skill's tier is the strongest evidence tier (`professional` > `personal` > `ac
 
 **Fields only resumes use** (S8.1) are optional, so a bank without them still scores jobs. None of them reach the scoring prompt.
 - Contact details, `location`, project `dates`, `coursework` and skill `group` are for the page.
-- `note`, `status` and `do_not_claim` limit what may be claimed. `tailor` puts them in its prompt; nothing enforces them until S8.4. `Fact.status` falls back to its project's; an entry's `note` isn't copied onto its facts.
+- `note`, `status` and `do_not_claim` limit what may be claimed. `tailor` puts them in its prompt; `verify.py` checks `status` and `do_not_claim`, but not `note`. `Fact.status` falls back to its project's; an entry's `note` isn't copied onto its facts.
 - `never_mention` holds confidential names, as text or `{term, case_sensitive}`. Read it with `confidential_terms()`. Don't put it in a prompt, log or error. It is left out of the bank's `repr`.
 
 ### Hard filters
@@ -394,7 +394,7 @@ The prompt file has two parts split by `<!-- job -->`. The first (instructions, 
 - The shortlist note becomes the application's note unless `--note` is given. `status_reason` then holds a summary of the dates, for `jobs list`.
 - Follow-up dates skip weekends but not public holidays. Nothing reminds me yet (E12).
 
-## E8: Resumes (S8.1–S8.3)
+## E8: Resumes (S8.1–S8.4)
 
 ```mermaid
 flowchart LR
@@ -406,7 +406,7 @@ flowchart LR
 ```
 
 - **Generated content can't change a header.** `TailoredResume` has no field for a company, title, date or skill name, and rejects unknown fields. `assemble_resume()` copies them from the bank.
-- **`check_references()`** reports every unknown or repeated ID at once. A bullet may cite only facts from its own role or project; a summary sentence may cite any. It checks IDs, not whether the wording is true (S8.4 and S8.5).
+- **`check_references()`** reports every unknown or repeated ID at once. A bullet may cite only facts from its own role or project; a summary sentence may cite any. It checks IDs, not whether the wording is true (that is `verify.py`, below, and S8.5).
 - **In the base file,** a bullet is a fact ID (used word for word) or `text` with `source_ids`.
 - **Missing details** (email, location, project dates, skill group) fail in `assemble_resume()`, and only for entries on the page. Phone, links and coursework may be absent.
 - **Order:** entries, bullets and skills keep the order given. Skill groups appear in the order `skill_ids` first mentions them. All education is shown.
@@ -424,8 +424,19 @@ flowchart LR
 - **IDs are checked inside the schema** (`_checked_answer()`), so the client's one retry covers unknown facts and facts from the wrong entry, and tells the model what was wrong. Unknown skills are dropped with a warning instead.
 - **`drafts.content` is a `DraftContent`:** the `TailoredResume`, `TailorNotes`, a copy of the shortlist note, the assessment used, the model and the prompt version.
 - **Commits:** it commits before the call, after it (so a failed call still counts towards the budget) and with the draft. The job is locked and its status checked again before saving, because the call can take a minute.
-- **Nothing here checks the wording,** so the job stays `shortlisted`. The digest lists drafts only for `draft_ready` jobs.
+- **The rule check is only shown,** so the job stays `shortlisted`. The digest lists drafts only for `draft_ready` jobs.
 - **A new draft** marks the job's earlier unapproved one `rejected`, with "replaced by a newer draft".
+
+### Rule check (S8.4)
+
+`check_resume()` in `pipeline/verify.py` checks every sentence against the facts it cites, without an LLM, and returns a `RuleReport` with pass, warn or fail and reasons. `rule_check()` does one sentence.
+
+- **Fail:** wrong or unknown sources, a number or name that isn't in the cited facts, a claim stronger than the fact ("over 50%" from "50%"), `do_not_claim` and `never_mention` terms, and release words ("shipped", "now live") on unfinished work.
+- **Warn:** a dropped "about" or "over", release words on work with no `status`, words such as "led" or "owned" that the facts don't use, several clients when there was one, em dashes and filler.
+- **Names:** a skill is fine when a cited fact is in its `evidence`. `GENERAL_TERMS` are ignored; never add a real tool there.
+- **Confidential names** are removed before the other rules run, because their reasons quote the sentence and S8.5 sends reasons to the LLM.
+- **What it misses:** a real number attached to the wrong result, subtle overstatement, and an unknown tool that is lowercase or starts the sentence.
+- **If you change a rule,** run it on the real facts too: every fact should pass when it cites itself.
 
 ## E14: Jobs page (S14.0)
 
