@@ -15,7 +15,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
 | 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 | 18 | Generate and download a fact-checked resume from the jobs page | Done |
-| 5. Find small startups | S16.1 → S16.2 → S16.3 → S16.7 → S16.6 | 11 | Small New York startups from the YC directory on the watchlist | **S16.1 next** |
+| 5. Find small startups | S16.1 → S16.2 → S16.3 → S16.7 → S16.6 | 11 | Small New York startups from the YC directory on the watchlist | **S16.2 next** |
 | 6. Compare | S8.9 → S8.10 | 4 | Add a pasted job; compare tailored resumes with my chat resumes | |
 | 7. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
 | 8. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
@@ -572,14 +572,22 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **What this is:** For each candidate, figure out the ATS and check whether any live posting matches your title+location rules — cheaply.
 **Scope** (PROJECT_PLAN.md §5.1, §8 [1] light fetch)
 - `talent-radar discover probe [--limit N] [--source …] [--max-team-size N] [--location TEXT] [--hiring-only] [--recheck-days N]`:
-  - by default, take candidates never checked, then those last checked more than 30 days ago (`--recheck-days`), including ones with no match or no supported board last time. Never take `promoted` or `rejected` ones. A candidate whose check failed is tried again on the next probe
+  - check at most 200 companies per run unless `--limit` says otherwise
+  - by default, take candidates never checked, then those last checked more than 30 days ago (`--recheck-days`), including ones with no match or no supported board last time. Never take `promoted` or `rejected` ones. A candidate whose check failed (site or board unreachable) keeps its earlier result, records the error, and is tried again on the next probe, after the ones never checked
   - a recheck replaces the earlier result, so a company whose matching role has closed stops being listed
   - choose candidates with those filters before any network call. `--max-team-size` and `--location` skip candidates where that value is unknown, and the summary says how many were skipped for that reason
   - first target: `--source yc --max-team-size 50 --location "New York" --hiring-only` (182 companies with 2–50 people in the 2027-01-01 dump)
-  - resolve ATS via known slug or `detect-ats`
+  - find the board in this order, stopping at the first that works (decided 2027-01-01: in a sample of 30 companies, the homepage alone found 2 boards, careers pages 2 more, and names 2 more plus 2 wrong companies and 1 unclear):
+    1. the board already known for the candidate
+    2. links on its website
+    3. links on its careers page: up to two careers links on the company's own site, or `/careers` and `/jobs` if there are none
+    4. its name as the board name (the YC `slug`, then the website's domain name) on Ashby, Greenhouse and Lever. Mark the board **guessed**, because it can belong to another company
+  - if several boards are found, keep the one with the most matches
+  - `detect-ats` must tell "couldn't reach the site" from "no supported board"; today both return nothing
   - light-fetch the board when the API allows titles/locations without full descriptions; otherwise fetch normally but still apply title+location **before** storing full text when practical
-  - apply the same title+location hard-filter functions as S5.3 (shared code, not a copy)
-  - record probe result on the candidate: match count, matching roles (title, location and link, up to 5), `unsupported_ats`, errors
+  - apply the same title+location hard-filter functions as S5.3 (shared code, not a copy). The other rules run after promotion, in `score`
+  - record probe result on the candidate: match count, matching roles (title, location and link, up to 5), whether the board was guessed, `unsupported_ats`, errors. Needs a migration
+  - save after each candidate, so Ctrl+C loses nothing already checked
 - Rate-limit politely (reuse `sources/http.py`). One failing candidate must not stop the batch.
 - Update a `runs` row with `kind=discover`.
 **Acceptance criteria**
@@ -587,9 +595,11 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - [ ] Filter tests: too large, wrong location, not hiring and unknown size are each left out with no request made
 - [ ] Recheck tests: a candidate checked last week is skipped, one checked 31 days ago is checked again, and promoted and rejected ones never are
 - [ ] README says to download a fresh YC file, reload and probe about once a month
-- [ ] Non-matches are not promoted; optional storage of filtered sample jobs uses `filtered_out` with a clear reason (for eval sampling) and does not enqueue LLM scoring
+- [ ] Board tests: found on the homepage, on a careers page, and by name (marked guessed); a name isn't tried when a link was found
+- [ ] An unreachable site keeps the earlier result and is retried; a reachable one with no board becomes `unsupported_ats`
+- [ ] `companies` and `jobs` are unchanged by the command, and no LLM call is made
 - [ ] Live spot check on ≤10 candidates documented in the PR summary
-**Out of scope:** Writing to the watchlist (S16.3); full 10k directory sweeps as default.
+**Out of scope:** Writing to the watchlist (S16.3); full 10k directory sweeps as default; saving sample jobs from companies I don't follow (decided 2027-01-01).
 
 ### S16.3: Promotion rules · 2 pts · Agent · depends on S16.2
 **What this is:** The functions that put a candidate on the watchlist or turn it down. The buttons for them come in S16.7.
@@ -614,6 +624,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 - Lists `probed` candidates with at least one match, leaving out any whose board is already on the watchlist. Small New York companies come first, then the most matches.
 - Each card shows the name, team size, locations, the company's one-line description, a link to its website, when it was last checked, and its matching roles with links to the postings.
 - **Add to watchlist** calls `promote_candidate()`. The card then says its jobs will be collected on the next daily run.
+- A candidate whose board was guessed says so, links to the board, and asks me to confirm it's the right company before adding it.
 - **Not interested** asks first, then calls `reject_candidate()`.
 - Show team size on job cards too, when known.
 - When the list is empty, show the `discover` commands to run.
@@ -621,6 +632,7 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Acceptance criteria**
 - [ ] Endpoint tests for listing, adding and dismissing, including a refused change shown as a friendly message
 - [ ] A company already on the watchlist isn't listed
+- [ ] A guessed board is labelled and needs confirming; a linked one doesn't
 - [ ] A foreign `Host` or `Origin` is rejected and nothing is saved
 - [ ] Job cards show team size when known and nothing when unknown
 **Out of scope:** Loading or probing from the page; editing or removing watchlist companies; bulk actions.
