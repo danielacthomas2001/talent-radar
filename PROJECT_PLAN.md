@@ -185,7 +185,7 @@ Repeat about monthly with a fresh YC file; `discover probe` rechecks candidates 
   - The active watchlist. Jobs from Hacker News or alert emails that mention a company not on the watchlist leave `jobs.company_id` null (no automatic company row).
   - `pinned`: true for seed entries from `companies.yaml`; discovery never removes pinned rows.
   - `discovered_via`: `seed` | `yc` | `ats_directory` | `vc_list` | `manual` | … (how this company entered the watchlist).
-  - `priority`: integer (higher = score and poll first when the daily budget is tight). Favorites 200; promoted New York companies with 50 people or fewer 150; other seed companies 100; other promoted companies 50.
+  - `priority`: integer (higher = score and poll first when the daily budget is tight). Favorites 200; promoted companies with 50 people or fewer and a New York location or matching role 150; other seed companies 100; other promoted companies 50.
   - `team_size`: nullable; copied from the discovery source when known (added in S16.3).
   - `last_matched_at`: last time a job from this company passed the title+location hard filters (drives hot vs cold polling).
   - `poll_tier`: `hot` (daily) or `cold` (weekly). Hot = matched recently, high priority, or pinned.
