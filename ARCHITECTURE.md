@@ -21,7 +21,7 @@ Last checked against the code on 2027-01-01 (after S16.2). If a story changes so
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
 | E8 Tailored resume | Schemas, base resume, PDF, tailoring, fact check and one-page fit built (S8.1–S8.5, S8.8) | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `pipeline/factcheck.py`, `pipeline/onepage.py`, `pipeline/drafts.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
 | E14 Web UI | Jobs page built (S14.0), with generating, approving and downloading resumes (S14.5). Editing them is S9.2 | `web/` |
-| E16 Company discovery | Loading candidates (S16.1) and checking their boards (S16.2) built. Promoting them and the Companies page are not | `discover/` |
+| E16 Company discovery | Loading candidates (S16.1), checking their boards (S16.2) and the functions that promote or reject them (S16.3) built. The Companies page that calls those (S16.7) is not | `discover/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
@@ -83,6 +83,7 @@ Solid lines are built. Dotted lines are planned.
 | How the resume PDF looks | `render/templates/resume.html.j2`, `render/fonts/` |
 | How company lists are read and merged | `discover/candidates.py` |
 | How a candidate's board is found and checked | `discover/probe.py` |
+| Which candidates can join the watchlist, and their priority | `discover/promote.py` |
 | How the digest looks | `render/templates/digest.html.j2`, `digest.md.j2` |
 
 ### Shared foundations (E0)
@@ -109,7 +110,7 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 
 | Table | Holds | Written today? |
 |---|---|---|
-| `companies` | The watchlist. Unique on (`ats_type`, `ats_slug`) | Yes, by ingest |
+| `companies` | The watchlist. Unique on (`ats_type`, `ats_slug`) | Yes, by ingest. `promote_candidate()` adds rows once S16.7 calls it |
 | `jobs` | One posting from one source. Unique on (`source`, `source_job_id`) | Yes, by ingest |
 | `runs` | One row per pipeline run, with counts and errors | Yes, by ingest, `score`, `digest`, `run` and `discover probe` |
 | `llm_calls` | One row per LLM attempt | Yes, by `score` and `tailor` |
@@ -122,7 +123,7 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 **Conventions**
 - Enum-like columns are `VARCHAR` with a `CHECK` constraint, and mostly `StrEnum`s in Python. Adding a value means changing the enum *and* writing a migration.
 - Timestamps are timezone-aware. Costs are `NUMERIC(12, 6)`.
-- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else, `0004` evidence and decision reasons on `assessments`, `0005` discovery candidates, `0006` their probe results.
+- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else, `0004` evidence and decision reasons on `assessments`, `0005` discovery candidates, `0006` their probe results, `0007` `companies.team_size`.
 
 ### Job status
 
@@ -496,7 +497,7 @@ flowchart LR
 - **Approving sends the draft's ID,** so an out-of-date page can't approve a draft I haven't seen.
 - **Testing:** in `tests/test_web_resumes.py` the background thread shares the test's session, so wait for it (`wait()`) before using the session.
 
-## E16: Company discovery (S16.1, S16.2)
+## E16: Company discovery (S16.1–S16.3)
 
 ### Loading candidates (S16.1)
 
@@ -522,6 +523,15 @@ flowchart LR
 - **Results:** `match_count` (every matching posting), `matching_roles` (the first 5), and `status` `probed` or `unsupported_ats`.
 - **Commits after each company,** and holds no transaction during requests. The row is locked and its status checked again before saving, so dismissing a company during a run isn't undone.
 - **No HTTP cache,** even with `HTTP_CACHE_DIR` set, or a recheck would see the old board.
+
+### Promoting and rejecting (S16.3)
+
+`promote_candidate()` and `reject_candidate()` in `discover/promote.py` lock the candidate and call `flush()`; the caller commits. Nothing calls them until S16.7. A refusal raises `PromotionError`, whose message can be shown as it is.
+
+- **Who can be promoted:** a `probed` candidate with a board and at least one match. A guessed board also needs `board_confirmed=True`, even if that board is already on the watchlist.
+- **Already on the watchlist:** only an empty `team_size` is filled in, and the candidate becomes `promoted`. Boards are compared ignoring case, because guesses are lower case and seeds such as `Valon` aren't.
+- **Priority** (`promotion_priority()`): 150 for a known size of 50 or fewer with New York among its locations or saved matching roles, otherwise 50. Only 5 roles are saved, so a New York role beyond those is missed. It's set once, on adding.
+- **Rejecting is final,** and refused for a promoted candidate because its jobs would still be collected.
 
 ## Gotchas
 

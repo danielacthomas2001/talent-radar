@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 import httpx
 
@@ -26,6 +26,12 @@ _GREENHOUSE_HOSTS = {
 }
 _LEVER_HOSTS = {"jobs.lever.co", "api.lever.co"}
 _ASHBY_HOSTS = {"jobs.ashbyhq.com", "api.ashbyhq.com"}
+
+_BOARD_PAGES = {
+    "greenhouse": "https://job-boards.greenhouse.io/",
+    "lever": "https://jobs.lever.co/",
+    "ashby": "https://jobs.ashbyhq.com/",
+}
 
 _URL_IN_TEXT = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
 
@@ -111,6 +117,11 @@ def detect_ats(url: str, http: HttpClient) -> list[AtsMatch]:
     if unreachable and not matches:
         raise unreachable
     return matches
+
+
+def board_url(ats_type: str, ats_slug: str) -> str:
+    """The public page of a board, for opening in a browser."""
+    return _BOARD_PAGES[ats_type] + quote(ats_slug, safe="%")  # may already be encoded
 
 
 def candidates_from_url(url: str) -> list[BoardRef]:

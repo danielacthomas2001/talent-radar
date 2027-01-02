@@ -15,7 +15,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
 | 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 | 18 | Generate and download a fact-checked resume from the jobs page | Done |
-| 5. Find small startups | S16.1 → S16.2 → S16.3 → S16.7 → S16.6 | 11 | Small New York startups from the YC directory on the watchlist | **S16.3 next** |
+| 5. Find small startups | S16.1 → S16.2 → S16.3 → S16.7 → S16.6 | 11 | Small New York startups from the YC directory on the watchlist | **S16.7 next** |
 | 6. Compare | S8.9 → S8.10 | 4 | Add a pasted job; compare tailored resumes with my chat resumes | |
 | 7. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
 | 8. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |

@@ -160,6 +160,7 @@ class Company(Base):
     pinned: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     discovered_via: Mapped[str] = mapped_column(Text, default="seed", server_default="seed")
     priority: Mapped[int] = mapped_column(Integer, default=100, server_default="100", index=True)
+    team_size: Mapped[int | None] = mapped_column(Integer)  # from discovery; null if unknown
     last_matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     poll_tier: Mapped[PollTier] = mapped_column(

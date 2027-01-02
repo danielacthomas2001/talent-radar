@@ -532,6 +532,11 @@ def _preference_aliases(preference: str) -> tuple[str, ...]:
     return (key, *aliases)
 
 
+def location_mentions(location: str, place: str) -> bool:
+    """True when `location` names `place`, e.g. "Brooklyn, NY" for "New York"."""
+    return _matches_preference(location, [place])
+
+
 def _matches_preference(location: str, preferences: list[str]) -> bool:
     lowered = location.lower()
     for preference in preferences:
