@@ -61,14 +61,19 @@ class GreenhouseAdapter:
 
     name = "greenhouse"
 
-    def __init__(self, board_token: str, company_name: str, http: HttpClient) -> None:
+    def __init__(
+        self, board_token: str, company_name: str, http: HttpClient, *, with_content: bool = True
+    ) -> None:
+        """`with_content=False` leaves out descriptions and pay, for a much smaller response."""
         self.board_token = board_token
         self.company_name = company_name
         self._http = http
+        self._with_content = with_content
 
     def fetch(self) -> list[RawJob]:
         url = BOARD_API_URL.format(board_token=self.board_token)
-        response = self._http.get(url, params={"content": "true", "pay_transparency": "true"})
+        params = {"content": "true", "pay_transparency": "true"} if self._with_content else None
+        response = self._http.get(url, params=params)
         if response.status_code != 200:
             raise HttpError(
                 f"Greenhouse board '{self.board_token}' returned HTTP {response.status_code}",

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
@@ -178,6 +179,9 @@ class RuleResult:
     reason: str
 
 
+Rule = Callable[[FilterableJob, Preferences, Person], RuleResult]
+
+
 @dataclass
 class FilterRunResult:
     checked: int = 0
@@ -201,10 +205,12 @@ class FilterRunResult:
         return counts
 
 
-def apply_rules(job: FilterableJob, bank: ExperienceBank) -> RuleResult:
-    """Return the first failing rule, or a pass from the last rule."""
+def apply_rules(
+    job: FilterableJob, bank: ExperienceBank, rules: tuple[Rule, ...] | None = None
+) -> RuleResult:
+    """Return the first failing rule, or a pass from the last rule. Uses all rules by default."""
     last = RuleResult(rule="salary", passed=True, reason="passed")
-    for rule in RULES:
+    for rule in RULES if rules is None else rules:
         last = rule(job, bank.preferences, bank.person)
         if not last.passed:
             return last
@@ -325,6 +331,8 @@ RULES = (
     rule_seniority,
     rule_salary,
 )
+# Rules that need no job description, for checking a company's board (S16.2).
+BOARD_RULES = (rule_title, rule_location)
 
 
 def run_filters(

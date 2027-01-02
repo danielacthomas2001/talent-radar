@@ -13,7 +13,7 @@ from talent_radar.db.session import session_scope
 from talent_radar.discover.candidates import DiscoverySource
 from talent_radar.logging import configure_logging
 from talent_radar.pipeline.ingest import IngestResult, run_ingest
-from talent_radar.sources.http import HttpClient
+from talent_radar.sources.http import HttpClient, HttpError
 
 if TYPE_CHECKING:
     from talent_radar.notify.deliver import Delivery
@@ -108,7 +108,11 @@ def detect_ats_command(url: str) -> None:
 
     settings = get_settings()
     with _http_client(settings) as http:
-        matches = detect_ats(url, http)
+        try:
+            matches = detect_ats(url, http)
+        except HttpError as error:
+            typer.echo(f"Couldn't check it: {error}", err=True)
+            raise typer.Exit(code=1) from error
     if not matches:
         typer.echo(UNKNOWN_ATS_MESSAGE)
         return
@@ -342,6 +346,56 @@ def discover_candidates(
     with session_scope() as session:
         result = refresh_candidates(session, source, records)
     typer.echo(format_candidate_summary(source, result))
+
+
+@discover_app.command("probe")
+def discover_probe(
+    limit: int = typer.Option(200, "--limit", min=1, help="Check at most N companies."),
+    source: Annotated[
+        DiscoverySource | None, typer.Option(help="Only companies from this list.")
+    ] = None,
+    max_team_size: int | None = typer.Option(
+        None, "--max-team-size", min=1, help="Skip larger companies and unknown sizes."
+    ),
+    location: str | None = typer.Option(
+        None, "--location", help='Only companies there, as the list writes it, e.g. "New York".'
+    ),
+    hiring_only: bool = typer.Option(
+        False, "--hiring-only", help="Only companies the list marks as hiring."
+    ),
+    recheck_days: int = typer.Option(
+        30, "--recheck-days", min=0, help="Check again after this many days."
+    ),
+) -> None:
+    """Look for matching roles on candidates' job boards. Free; the watchlist is unchanged."""
+    from talent_radar.discover.probe import ProbeFilters, format_probe_summary, run_probe
+    from talent_radar.profile import ProfileError, load_profile
+
+    try:
+        bank = load_profile()
+    except ProfileError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=1) from error
+    started = time.monotonic()
+    settings = get_settings()
+    # No cache, or a recheck would see the old board. Short waits, because some sites are dead.
+    http = HttpClient(
+        timeout=min(settings.http_timeout_seconds, 15),
+        max_retries=1,
+        min_host_delay_seconds=settings.http_min_host_delay_seconds,
+    )
+    with http, session_scope() as session:
+        result = run_probe(
+            session,
+            http,
+            bank,
+            ProbeFilters(source, max_team_size, location, hiring_only),
+            limit=limit,
+            recheck_days=recheck_days,
+            on_progress=lambda done, total, line: typer.echo(f"{done}/{total}  {line}"),
+        )
+    typer.echo(format_probe_summary(result))
+    _print_elapsed(started)
 
 
 @app.command()

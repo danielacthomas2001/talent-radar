@@ -1,13 +1,13 @@
 # Architecture
 
-How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.5, S8.8, S9.3, S14.0, S14.5 and S16.1. Read this before exploring the code.
+How Talent Radar works **as built**, covering epics E1–E5, S6.1–S6.4, S6.6, S8.1–S8.5, S8.8, S9.3, S14.0, S14.5, S16.1 and S16.2. Read this before exploring the code.
 
 - `PROJECT_PLAN.md`: what we're building and why, including the hard rules
 - `BACKLOG.md`: the stories
 - `README.md`: setup and commands
 - This file: what exists today, where it lives, and what will surprise you
 
-Last checked against the code on 2027-01-01 (after S16.1). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
+Last checked against the code on 2027-01-01 (after S16.2). If a story changes something described here, update this file in the same commit. If this file and the code disagree, the code is right.
 
 ## Status
 
@@ -21,11 +21,11 @@ Last checked against the code on 2027-01-01 (after S16.1). If a story changes so
 | E6 Digest, shortlisting & scheduling | Built. S6.5 (turning on the schedule) is Daniel's | `pipeline/digest.py`, `render/templates/`, `notify/`, `pipeline/tracking.py`, `pipeline/daily.py`, `scripts/daily_run.sh` |
 | E8 Tailored resume | Schemas, base resume, PDF, tailoring, fact check and one-page fit built (S8.1–S8.5, S8.8) | `resume.py`, `pipeline/tailor.py`, `pipeline/verify.py`, `pipeline/factcheck.py`, `pipeline/onepage.py`, `pipeline/drafts.py`, `render/pdf.py`, `render/templates/resume.html.j2` |
 | E14 Web UI | Jobs page built (S14.0), with generating, approving and downloading resumes (S14.5). Editing them is S9.2 | `web/` |
-| E16 Company discovery | Loading candidates built (S16.1). Checking their boards, promoting them and the Companies page are not | `discover/` |
+| E16 Company discovery | Loading candidates (S16.1) and checking their boards (S16.2) built. Promoting them and the Companies page are not | `discover/` |
 
 Paths are relative to `src/talent_radar/` unless they start with a top-level folder such as `config/` or `tests/`.
 
-The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `tailor`, `mark-applied`, `render-base`, `web` and `discover candidates`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`, `tailor_v1.md`, `verify_v1.md` and `rewrite_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
+The working commands are `ingest`, `detect-ats`, `profile check`, `score`, `digest`, `run`, `shortlist`, `jobs list`, `tailor`, `mark-applied`, `render-base`, `web`, `discover candidates` and `discover probe`. Every other command in `cli.py` prints "not implemented". `prompts/` holds `assess_v1.md`, `tailor_v1.md`, `verify_v1.md` and `rewrite_v1.md`. `render/templates/` holds the digest and resume templates. The real `profile/experience_bank.yaml` and `profile/base_resume.yaml` are git-ignored; only the fictional examples are committed.
 
 ## Overview
 
@@ -82,6 +82,7 @@ Solid lines are built. Dotted lines are planned.
 | The 8:00 schedule | `scripts/daily_run.sh`, `config/launchd/`, `Makefile` |
 | How the resume PDF looks | `render/templates/resume.html.j2`, `render/fonts/` |
 | How company lists are read and merged | `discover/candidates.py` |
+| How a candidate's board is found and checked | `discover/probe.py` |
 | How the digest looks | `render/templates/digest.html.j2`, `digest.md.j2` |
 
 ### Shared foundations (E0)
@@ -110,18 +111,18 @@ The labels show what happens when the parent row is deleted. `llm_calls` rows su
 |---|---|---|
 | `companies` | The watchlist. Unique on (`ats_type`, `ats_slug`) | Yes, by ingest |
 | `jobs` | One posting from one source. Unique on (`source`, `source_job_id`) | Yes, by ingest |
-| `runs` | One row per pipeline run, with counts and errors | Yes, by ingest, `score`, `digest` and `run` |
+| `runs` | One row per pipeline run, with counts and errors | Yes, by ingest, `score`, `digest`, `run` and `discover probe` |
 | `llm_calls` | One row per LLM attempt | Yes, by `score` and `tailor` |
 | `assessments` | Evidence, score and decision per scoring. Several rows per job after `--rescore` | Yes, by `score` |
 | `applications` | Applications I made myself | Yes, by `mark-applied` |
 | `drafts` | Tailored resumes with their fact-check report | Yes, by `tailor` and the jobs page |
 | `labels` | Eval labels | No (E7) |
-| `discovery_candidates` | Companies that could join the watchlist. Unique on `website_domain` | Yes, by `discover candidates` |
+| `discovery_candidates` | Companies that could join the watchlist. Unique on `website_domain` | Yes, by `discover candidates` and `discover probe` |
 
 **Conventions**
 - Enum-like columns are `VARCHAR` with a `CHECK` constraint, and mostly `StrEnum`s in Python. Adding a value means changing the enum *and* writing a migration.
 - Timestamps are timezone-aware. Costs are `NUMERIC(12, 6)`.
-- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else, `0004` evidence and decision reasons on `assessments`, `0005` discovery candidates.
+- Migrations: `0001` pgvector extension, `0002` companies and jobs, `0003` everything else, `0004` evidence and decision reasons on `assessments`, `0005` discovery candidates, `0006` their probe results.
 
 ### Job status
 
@@ -196,7 +197,7 @@ All source requests go through `HttpClient`:
 
 `config/companies.yaml` is only the seed; the `companies` table is what gets polled. On re-import, leaving out `notes` or `priority` keeps the database value.
 
-`detect-ats <url>` looks for a supported board in the URL, then in the page's links. It confirms each match against the board's API and prints YAML to paste into the seed list.
+`detect-ats <url>` looks for a supported board in the URL, then in the page's links. It confirms each match against the board's API and prints YAML to paste into the seed list. `detect_ats()` raises `HttpError` when a page or board can't be read, so an empty list always means "no supported board".
 
 ## E3: LLM foundation
 
@@ -495,7 +496,9 @@ flowchart LR
 - **Approving sends the draft's ID,** so an out-of-date page can't approve a draft I haven't seen.
 - **Testing:** in `tests/test_web_resumes.py` the background thread shares the test's session, so wait for it (`wait()`) before using the session.
 
-## E16: Company discovery (S16.1)
+## E16: Company discovery (S16.1, S16.2)
+
+### Loading candidates (S16.1)
 
 `talent-radar discover candidates` reads `config/discovery_sources/yc.json`, which I download myself, into `discovery_candidates`. It makes no network calls, adds no `runs` row, and never touches `companies` or `jobs`.
 
@@ -506,6 +509,19 @@ flowchart LR
 - **Retired is final:** a company that becomes active again stays `rejected`.
 - **`raw_metadata`** keeps each source's full entry under its name, e.g. `raw_metadata["yc"]["one_liner"]`.
 - **To add a source:** write a loader that returns `CandidateRecord`s, and add it to `DiscoverySource` and `_LOADERS`.
+
+### Checking boards (S16.2)
+
+`talent-radar discover probe` calls `run_probe()`. It writes only to `discovery_candidates` and one `runs` row of kind `discover`.
+
+- **Order:** never checked, then failed checks, then those last checked over 30 days ago, oldest first. `promoted` and `rejected` ones are never checked.
+- **Finding the board** (`find_board()`): the known board, links on the website, links on up to two careers pages, then the company's name on Ashby, Greenhouse and Lever. With several, the most matches wins.
+- **A name match sets `board_guessed`,** because it can be another company's board. In a sample of 30, 2 of 5 were wrong. A guessed board isn't treated as known: the next check looks for a real link first.
+- **Rules:** `BOARD_RULES` in `filters.py` (title and location). The others need the description and run in `score` after promotion, so some matches will still be filtered out.
+- **Unknown is not "no board":** a site that is down, returns 5xx or limits requests counts as failed. It keeps its earlier result and `last_probed_at`, gets a `probe_error`, and is retried next time. A 403 or 404 website counts as a page without links, so the name is still tried.
+- **Results:** `match_count` (every matching posting), `matching_roles` (the first 5), and `status` `probed` or `unsupported_ats`.
+- **Commits after each company,** and holds no transaction during requests. The row is locked and its status checked again before saving, so dismissing a company during a run isn't undone.
+- **No HTTP cache,** even with `HTTP_CACHE_DIR` set, or a recheck would see the old board.
 
 ## Gotchas
 

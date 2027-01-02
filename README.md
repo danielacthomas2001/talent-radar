@@ -57,7 +57,7 @@ The app itself runs as `uv run talent-radar <command>` (or `talent-radar` with `
 
 Implemented commands:
 - `uv run talent-radar ingest` — import the seed watchlist and pull jobs from Greenhouse, Lever, and Ashby boards.
-- `uv run talent-radar detect-ats <url>` — detect a company's ATS from a careers or board URL and print a YAML snippet for `config/companies.yaml`. Prints `unknown / unsupported ATS` when no supported board is found.
+- `uv run talent-radar detect-ats <url>` — detect a company's ATS from a careers or board URL and print a YAML snippet for `config/companies.yaml`. Prints `unknown / unsupported ATS` when no supported board is found, and exits with 1 if the site can't be read.
 - `uv run talent-radar profile check` — validate `PROFILE_PATH` (default `profile/experience_bank.yaml`) and print a short summary. Copy `profile/experience_bank.example.yaml` to that path before the first check.
 - `uv run talent-radar score [--dry-run] [--refilter] [--limit N] [--max-cost USD] [--rescore] [--retry-errored]` — apply hard filters to active `new` jobs, group the same role posted in several locations, then score what's left with the LLM (this costs money), printing progress, cost and elapsed time. `--dry-run` prints filter counts only: it saves nothing and makes no LLM calls. `--max-cost` replaces `MAX_DAILY_COST_USD` for the run and counts everything spent today. `SCORE_CONCURRENCY` in `.env` sets how many jobs are scored at once (default 5). Ctrl+C stops after saving the jobs in progress.
 - `uv run talent-radar digest [--preview]` — send yourself the best matches you haven't been shown yet (up to `DIGEST_TOP_N`), by email, Discord or both (`DIGEST_CHANNEL`). See `.env.example` for the settings. `--preview` prints it instead, saves nothing and needs no email or Discord settings. Each job is sent once, so running it again sends the next ones.
@@ -70,6 +70,7 @@ Implemented commands:
 - `uv run talent-radar web [--port N] [--no-open]` — open the jobs page in your browser (`http://127.0.0.1:8765`), with tabs for Matches, Shortlisted and Applied. Its buttons do the same as `shortlist` and `mark-applied`, and "Not interested" closes a job for good. **Generate resume** does the same as `tailor` in the background (about $0.16, one at a time); when it's done, the card shows what the checks changed and a preview. **Approve and download** saves the final PDF in `output/resumes/` and downloads it. Nothing is sent. Only this computer can reach it. Ctrl+C stops it.
 
 - `uv run talent-radar discover candidates [--source yc]` — load or refresh possible companies from a file you downloaded (see [Company discovery](#company-discovery)). It doesn't change the watchlist or cost anything.
+- `uv run talent-radar discover probe [--limit N] [--source yc] [--max-team-size N] [--location TEXT] [--hiring-only] [--recheck-days N]` — find candidates' Greenhouse, Lever or Ashby boards and count the roles that pass your title and location rules. Free, and the watchlist is unchanged. It checks up to 200 companies (`--limit`), and skips ones checked in the last 30 days (`--recheck-days`). `--max-team-size`, `--location` and `--hiring-only` leave out companies where that isn't known. A board marked "guessed" was found only by the company's name, so **it may belong to another company**. Ctrl+C keeps what is done.
 
 ### Company discovery
 
@@ -81,6 +82,14 @@ uv run talent-radar discover candidates
 ```
 
 The file is git-ignored because its publisher states no license, so don't commit it. To refresh, download it again and rerun the command. That updates each company's facts, keeps your notes and progress, and rejects companies YC no longer lists as active (unless you promoted them). Companies with no website are skipped.
+
+Then check which of them have a matching role:
+
+```sh
+uv run talent-radar discover probe --source yc --max-team-size 50 --location "New York" --hiring-only
+```
+
+Do both about once a month: download a fresh YC file, load it, and probe. Roles open and close, so a company with nothing today may have a match next month.
 
 ### Daily run
 

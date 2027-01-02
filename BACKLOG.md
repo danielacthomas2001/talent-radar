@@ -15,7 +15,7 @@ Companion to `PROJECT_PLAN.md`. Each story is sized so a coding model (e.g. Sonn
 | 2. Automate | S6.4 → S6.6 → S6.5 | 4 | Fresh jobs and a digest every morning | **Next** |
 | 3. Jobs page | S14.0 | 3 | Shortlist and mark jobs applied with buttons, not commands | Done |
 | 4. Draft | S8.1 → S8.2 → S8.3 → S8.4 → S8.5 → S8.8 → S14.5 | 18 | Generate and download a fact-checked resume from the jobs page | Done |
-| 5. Find small startups | S16.1 → S16.2 → S16.3 → S16.7 → S16.6 | 11 | Small New York startups from the YC directory on the watchlist | **S16.2 next** |
+| 5. Find small startups | S16.1 → S16.2 → S16.3 → S16.7 → S16.6 | 11 | Small New York startups from the YC directory on the watchlist | **S16.3 next** |
 | 6. Compare | S8.9 → S8.10 | 4 | Add a pasted job; compare tailored resumes with my chat resumes | |
 | 7. Review | S9.1 → S9.2 → S9.4 → S8.11 | 9 | Compare, edit, reject and revise drafts on the jobs page; safety tests | |
 | 8. Measure | S8.6 → S8.7, then E7 | 9 | How reliable the fact checks and fit scores are | |
@@ -606,15 +606,19 @@ The build order is in [Current order](#current-order) at the top of this file, n
 **Scope**
 - `promote_candidate()`: upsert into `companies` with `pinned=false`, `discovered_via` from the candidate, `team_size` copied over, `priority` from the rule below and `poll_tier=hot`, then mark the candidate `promoted`.
   - only a `probed` candidate with a known board and at least one match can be promoted
+  - a guessed board is refused unless the caller says I confirmed it (decided 2027-01-01: 65 of the first 200 boards with matches were guessed, and two pairs of companies got the same board)
   - never demote or delete `pinned` seed companies; never create a second row for the same (`ats_type`, `ats_slug`)
-- `reject_candidate()`: mark the candidate `rejected`. Later probes and refreshes leave it rejected.
-- Priority: a company with a known size of 50 or fewer and a New York location gets **150**, ahead of ordinary seed companies (100) and behind my favorites (200). Any other promoted company gets 50.
+  - if the board is already on the watchlist, pinned or not, only fill in an empty `team_size` and mark the candidate `promoted`
+- `reject_candidate()`: mark the candidate `rejected`, for good, including when the guessed board was the wrong company. Later probes and refreshes leave it rejected. Refuse a `promoted` candidate, because its jobs would still be collected.
+- Priority: a company with a known size of 50 or fewer that is in New York gets **150**, ahead of ordinary seed companies (100) and behind my favorites (200). "In New York" means its own location or one of its saved matching roles is there. Any other promoted company gets 50, including large ones with New York roles.
 - Add a nullable `companies.team_size` (migration). Seed companies have none unless a merge fills it in.
 **Acceptance criteria**
 - [ ] Promoting a matched candidate adds one company; doing it again is a no-op
 - [ ] Promoting a slug that already exists as pinned leaves the pinned row and merges non-destructively (its `priority` is unchanged; an empty `team_size` is filled in)
-- [ ] Priority tests: small New York company, large company, unknown size
+- [ ] Priority tests: small New York company, small company elsewhere with a New York role, small company with neither, large company, unknown size
 - [ ] Candidates with no match, no supported board, or already rejected are refused with a clear message
+- [ ] A guessed board is refused until confirmed
+- [ ] Rejecting a promoted candidate is refused with a clear message and changes nothing
 **Out of scope:** The page (S16.7); a promote command or bulk promotion (decided 2027-01-01: I choose companies one at a time on the page, so no daily promote cap is needed either; `MAX_DAILY_COST_USD` still limits scoring); promoting on a schedule.
 
 ### S16.7: Companies page · 3 pts · Agent · depends on S16.3, S14.0

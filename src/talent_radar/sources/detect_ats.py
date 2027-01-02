@@ -13,6 +13,8 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
+import httpx
+
 from talent_radar.sources.http import HttpClient, HttpError
 
 UNKNOWN_ATS_MESSAGE = "unknown / unsupported ATS"
@@ -37,7 +39,9 @@ class AtsMatch:
 
 
 @dataclass(frozen=True)
-class _Candidate:
+class BoardRef:
+    """A board named by a URL. It may not exist."""
+
     ats_type: str
     ats_slug: str
 
@@ -67,25 +71,34 @@ class _LinkCollector(HTMLParser):
 
 
 def detect_ats(url: str, http: HttpClient) -> list[AtsMatch]:
-    """Return confirmed ATS matches for `url`, or an empty list if none are found."""
+    """Return confirmed ATS matches for `url`, or an empty list if none are found.
+
+    Raises `HttpError` if the page or a board can't be read, since the answer is then unknown.
+    """
     candidates = candidates_from_url(url)
     page_name: str | None = None
 
     if not candidates:
-        html = _fetch_html(url, http)
-        if html is None:
-            return []
+        page = fetch_page(url, http)
+        if page.status_code != 200:
+            raise HttpError(f"{url} returned HTTP {page.status_code}", status_code=page.status_code)
+        html = page.text
         page_name = _name_from_html(html)
         candidates = candidates_from_html(html, base_url=url)
 
     matches: list[AtsMatch] = []
+    unreachable: HttpError | None = None
     seen: set[tuple[str, str]] = set()
     for candidate in candidates:
         key = (candidate.ats_type, candidate.ats_slug)
         if key in seen:
             continue
         seen.add(key)
-        if not _confirm_board(candidate, http):
+        try:
+            if not _confirm_board(candidate, http):
+                continue
+        except HttpError as error:
+            unreachable = error
             continue
         matches.append(
             AtsMatch(
@@ -95,33 +108,38 @@ def detect_ats(url: str, http: HttpClient) -> list[AtsMatch]:
                 careers_url=url,
             )
         )
+    if unreachable and not matches:
+        raise unreachable
     return matches
 
 
-def candidates_from_url(url: str) -> list[_Candidate]:
-    candidate = _candidate_from_url(url)
+def candidates_from_url(url: str) -> list[BoardRef]:
+    try:
+        candidate = _candidate_from_url(url)
+    except ValueError:  # not a valid URL, e.g. "http://[name]"
+        return []
     return [candidate] if candidate is not None else []
 
 
-def candidates_from_html(html: str, *, base_url: str) -> list[_Candidate]:
+def candidates_from_html(html: str, *, base_url: str) -> list[BoardRef]:
+    urls = [*links_from_html(html, base_url=base_url), *_URL_IN_TEXT.findall(html)]
+    return list(dict.fromkeys(ref for url in urls for ref in candidates_from_url(url)))
+
+
+def links_from_html(html: str, *, base_url: str) -> list[str]:
+    """Every valid link in the page, as absolute URLs."""
     parser = _LinkCollector()
     parser.feed(html)
     parser.close()
-
-    found: list[_Candidate] = []
-    seen: set[tuple[str, str]] = set()
-    raw_urls = [*parser.links, *_URL_IN_TEXT.findall(html)]
-    for raw in raw_urls:
-        absolute = urljoin(base_url, raw)
-        candidate = _candidate_from_url(absolute)
-        if candidate is None:
+    links = []
+    for raw in parser.links:
+        try:
+            link = urljoin(base_url, raw)
+            urlsplit(link)
+        except ValueError:
             continue
-        key = (candidate.ats_type, candidate.ats_slug)
-        if key in seen:
-            continue
-        seen.add(key)
-        found.append(candidate)
-    return found
+        links.append(link)
+    return links
 
 
 def format_yaml_snippets(matches: list[AtsMatch]) -> str:
@@ -140,7 +158,7 @@ def format_yaml_snippets(matches: list[AtsMatch]) -> str:
     return "\n".join(blocks)
 
 
-def _candidate_from_url(url: str) -> _Candidate | None:
+def _candidate_from_url(url: str) -> BoardRef | None:
     parts = urlsplit(url)
     host = parts.netloc.lower().removeprefix("www.")
     path = [segment for segment in parts.path.split("/") if segment]
@@ -148,13 +166,13 @@ def _candidate_from_url(url: str) -> _Candidate | None:
 
     if host in _GREENHOUSE_HOSTS or host.endswith(".greenhouse.io"):
         slug = _greenhouse_slug(host, path, query)
-        return _Candidate("greenhouse", slug) if slug else None
+        return BoardRef("greenhouse", slug) if slug else None
     if host in _LEVER_HOSTS or host.endswith(".lever.co"):
         slug = _lever_slug(host, path)
-        return _Candidate("lever", slug) if slug else None
+        return BoardRef("lever", slug) if slug else None
     if host in _ASHBY_HOSTS or host.endswith(".ashbyhq.com"):
         slug = _ashby_slug(host, path)
-        return _Candidate("ashby", slug) if slug else None
+        return BoardRef("ashby", slug) if slug else None
     return None
 
 
@@ -189,35 +207,41 @@ def _ashby_slug(host: str, path: list[str]) -> str | None:
     return path[0] if path else None
 
 
-def _fetch_html(url: str, http: HttpClient) -> str | None:
+def fetch_page(url: str, http: HttpClient) -> httpx.Response:
+    """Get a web page. Raises `HttpError` if the site is down, failing or limiting requests.
+
+    Other answers, such as 403 and 404, are returned.
+    """
     try:
         response = http.get(url)
-    except HttpError:
-        return None
-    if response.status_code != 200:
-        return None
-    return response.text
+    except (httpx.HTTPError, httpx.InvalidURL) as error:  # e.g. a redirect loop
+        raise HttpError(f"{url} can't be read: {error}") from error
+    if response.status_code == 429 or response.status_code >= 500:
+        raise HttpError(
+            f"{url} returned HTTP {response.status_code}", status_code=response.status_code
+        )
+    return response
 
 
-def _confirm_board(candidate: _Candidate, http: HttpClient) -> bool:
+def _confirm_board(candidate: BoardRef, http: HttpClient) -> bool:
+    """Whether the board exists. Raises `HttpError` if its API can't be reached."""
     try:
         if candidate.ats_type == "greenhouse":
-            response = http.get(
-                f"https://boards-api.greenhouse.io/v1/boards/{candidate.ats_slug}/jobs"
+            response = fetch_page(
+                f"https://boards-api.greenhouse.io/v1/boards/{candidate.ats_slug}/jobs", http
             )
             return response.status_code == 200 and _has_jobs_list(response.json())
         if candidate.ats_type == "lever":
-            response = http.get(
-                f"https://api.lever.co/v0/postings/{candidate.ats_slug}",
-                params={"mode": "json"},
+            response = fetch_page(
+                f"https://api.lever.co/v0/postings/{candidate.ats_slug}?mode=json", http
             )
             return response.status_code == 200 and isinstance(response.json(), list)
         if candidate.ats_type == "ashby":
-            response = http.get(
-                f"https://api.ashbyhq.com/posting-api/job-board/{candidate.ats_slug}"
+            response = fetch_page(
+                f"https://api.ashbyhq.com/posting-api/job-board/{candidate.ats_slug}", http
             )
             return response.status_code == 200 and _has_jobs_list(response.json())
-    except (HttpError, ValueError):
+    except ValueError:
         return False
     return False
 

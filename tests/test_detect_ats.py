@@ -16,7 +16,7 @@ from talent_radar.sources.detect_ats import (
     detect_ats,
     format_yaml_snippets,
 )
-from talent_radar.sources.http import HttpClient
+from talent_radar.sources.http import HttpClient, HttpError
 
 runner = CliRunner()
 
@@ -139,6 +139,28 @@ def test_unknown_when_html_has_no_supported_ats() -> None:
         }
     )
     assert detect_ats("https://acme.example/careers", http) == []
+
+
+@pytest.mark.parametrize("answer", [403, 500])
+def test_an_unreadable_page_is_not_reported_as_unknown(answer: int) -> None:
+    with pytest.raises(HttpError, match=str(answer)):
+        detect_ats("https://acme.example/careers", mock_http({"acme.example/careers": answer}))
+
+
+def test_an_unreachable_board_is_not_reported_as_unknown() -> None:
+    http = mock_http({"api.lever.co/v0/postings/acme": 503})
+    with pytest.raises(HttpError, match="503"):
+        detect_ats("https://jobs.lever.co/acme", http)
+
+
+def test_cli_says_when_the_site_cannot_be_reached(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(url: str, http: HttpClient) -> None:
+        raise HttpError("site is down")
+
+    monkeypatch.setattr("talent_radar.sources.detect_ats.detect_ats", fail)
+    result = runner.invoke(app, ["detect-ats", "https://example.com/careers"])
+    assert result.exit_code == 1
+    assert "site is down" in result.stderr
 
 
 def test_format_yaml_snippet() -> None:
